@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from iblatlas.regions import BrainRegions
 
-from decode_probe import probe_positions
+from decode_probe import XYZ, probe_centroids
 from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, apply_coverage, decode_sets, excluded_sessions
 from sessions import load_session, session_files
 
@@ -27,7 +27,7 @@ LAYER_SUFFIXES = {"2/3": "L2/3", "4": "L4", "5": "L5", "6a": "L6", "6b": "L6"}
 
 
 def cohort_stem(areas):
-    return "posterior_MOs" if areas == MOTOR else "_".join(areas)
+    return "posterior_MOs_centroid" if areas == MOTOR else "_".join(areas)
 
 
 def score_path(modality, areas):
@@ -71,6 +71,7 @@ def layer_units(modality, areas=REGIONS):
                     })
                     if restrict_probes:
                         units["pid"] = path.stem
+                        units[XYZ] = z["xyz"][keep]
                     session_units.append(units)
                 offset += len(layers)
         if len(n_trials) != 1:
@@ -80,10 +81,10 @@ def layer_units(modality, areas=REGIONS):
     if rows:
         units = pd.concat(rows, ignore_index=True)
         if restrict_probes:
-            entries = probe_positions(units.pid.unique()).entry_y
-            if not np.isfinite(entries).all():
-                raise ValueError("Missing AP insertion coordinates for MOs probes.")
-            units = units.loc[units.pid.map(entries).lt(MOTOR_AP_LIMIT_MM)].drop(columns="pid")
+            ap = probe_centroids(units).y
+            if not np.isfinite(ap).all():
+                raise ValueError("Missing AP centroid coordinates for MOs probes.")
+            units = units.loc[units.pid.map(ap).lt(MOTOR_AP_LIMIT_MM)].drop(columns=["pid", *XYZ])
         if not units.empty:
             return groups, units
     raise ValueError(f"No eligible {modality} features in {cohort_stem(areas)}.")

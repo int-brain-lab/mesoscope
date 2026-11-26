@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Decode BWM activity per probe and attach its insertion coordinates.
+"""Decode BWM activity per probe from eligible isocortex units.
 
-Use all eligible isocortex units on each probe. Coordinates are Alyx trajectory entry points, preferring aligned
-histology, then histology, then micro-manipulator records.
+Use decode_top10.py --centroids-only to compute map locations for the decoders.
 
 Usage: python decode_probe.py [bwm bwm_pial50pct]
 Writes output/v7_matched/decoding_<modality>_probe_auc.pqt.
@@ -13,52 +12,22 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from common import OUT, feature_dir
+from common import feature_dir
 from decode_v2 import MIN_TRIALS, N_PICK, OUT_V2, all_score_rows
 from make_bwm_depth import STREAMLINE_MODALITY
 from sessions import load_session
 
-PROVENANCE = ("Ephys aligned histology track", "Histology track", "Micro-manipulator")
+XYZ = ["x", "y", "z"]
 
 
-def entry_points(pids):
-    from one.api import ONE
-    one = ONE(base_url="https://alyx.internationalbrainlab.org")
-    rows = {}
-    for prov in PROVENANCE:
-        todo = [p for p in pids if p not in rows]
-        for i in range(0, len(todo), 50):
-            for t in one.alyx.rest("trajectories", "list", provenance=prov,
-                                   django=f"probe_insertion__in,{todo[i:i + 50]}"):
-                rows.setdefault(t["probe_insertion"], dict(entry_x=t["x"] / 1e3, entry_y=t["y"] / 1e3,
-                                                           provenance=prov))
-    return pd.DataFrame.from_dict(rows, orient="index",
-                                  columns=["entry_x", "entry_y", "provenance"])
+def probe_centroids(units):
+    """Mean registered coordinates in mm, before folding hemispheres for display."""
+    return units.groupby("pid")[XYZ].mean()
 
 
 def probe_output(modality, *, legacy=False):
     suffix = "" if legacy else "_auc"
     return OUT_V2 / f"decoding_{modality}_probe{suffix}.pqt"
-
-
-def probe_positions(pids):
-    path = OUT_V2 / "probe_positions.pqt"
-    columns = ["entry_x", "entry_y", "provenance"]
-    prior = OUT / "v2" / "decoding_bwm_probe_auc.pqt"
-    if path.exists():
-        positions = pd.read_parquet(path)
-    elif prior.exists():
-        positions = pd.read_parquet(prior).drop_duplicates("pid").set_index("pid")[columns]
-        positions = positions.dropna(subset=["entry_x", "entry_y"])
-    else:
-        positions = pd.DataFrame(columns=columns)
-    missing = sorted(set(pids) - set(positions.index))
-    if missing:
-        new = entry_points(missing).reindex(missing)
-        positions = pd.concat([positions, new])
-        OUT_V2.mkdir(exist_ok=True)
-        positions.to_parquet(path)
-    return positions.reindex(pids)
 
 
 def decode_insertion(path, checkpoint_dir):
@@ -91,9 +60,6 @@ def run(modality="bwm"):
     if not res:
         raise ValueError(f"No eligible probe features for {modality} in {feature_dir(modality)}")
     d = pd.DataFrame(res)
-    d = d.join(probe_positions(d.pid.unique().tolist()), on="pid")
-    if d.entry_x.isna().all():
-        raise ValueError(f"No Alyx insertion positions returned for {modality}")
     OUT_V2.mkdir(parents=True, exist_ok=True)
     d.to_parquet(probe_output(modality))
     return d
@@ -108,4 +74,3 @@ if __name__ == "__main__":
             parser.error(f"unsupported BWM modality: {modality}")
         d = run(modality)
         print(d.groupby("target")[["all"]].describe())
-        print(d.drop_duplicates("pid").provenance.value_counts(dropna=False))

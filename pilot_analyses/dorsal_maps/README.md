@@ -112,7 +112,7 @@ assigned to L2/3 in that plot. The bottom row shows individual BWM results
 for sessions with at least 10 units in every layer.
 
 Figure 6 repeats the same analysis for posterior MOs across L2/3, L5 and pooled
-L6. It selects BWM probes with entry AP below 2 mm and uses the full mesoscope
+L6. It selects BWM probes with MOs unit-centroid AP below 2 mm and uses the full mesoscope
 MOs reference. To rebuild the figure from the matched feature caches, run:
 
 ```sh

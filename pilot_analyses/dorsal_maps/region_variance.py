@@ -5,7 +5,7 @@ Panel a, one row per data set, scores per region:
 - mesoscope (decode_region.py): one score per session and Beryl region, all neurons of the
   session in the region; shuffle control from decode_region.py --shuffle;
 - BWM per probe (decode_region.py): one score per probe from all its isocortex units,
-  region = Beryl region at the brain entry point; shuffle control as above;
+  region = Beryl region at the centroid of recorded isocortex units; shuffle control as above;
 - BWM decoding paper (BWM_PAPER, stage-2 tables): one score per session and region, with
   its pseudo-session p-value and median null; wheel velocity in place of trial-specific
   wheel speed.
@@ -566,7 +566,8 @@ def caption(d, shared, st, pm):
     caps = [
         "Scores per region (Allen order and colours; bar: median; dashed: chance; grey band and line: 5--95th "
         f"percentile and median of the baseline). Rows: mesoscope, one dot per session and region ({n['meso'][0]} "
-        f"sessions, {n['meso'][2]} mice); BWM, one dot per probe at its entry region ({n['bwm'][0]} probes); BWM "
+        f"sessions, {n['meso'][2]} mice); BWM, one dot per probe in the Beryl region at its isocortex-unit centroid "
+        f"({n['bwm'][0]} probes); BWM "
         "decoding paper, one dot per session and region, filled if $p<0.05$ (published balanced accuracy and "
         "wheel velocity in the last column). Binary scores in the first two rows use ROC-AUC. "
         "Inset: region share from \\textbf{d}.",

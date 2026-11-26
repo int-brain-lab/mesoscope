@@ -1,4 +1,4 @@
-"""Build the matched-window report from extracted features and probe positions."""
+"""Build the matched-window report from extracted features."""
 from pathlib import Path
 import subprocess
 import sys
@@ -6,9 +6,9 @@ import sys
 import numpy as np
 
 from common import FEATURE_ROOT, REPORT_OUT, feature_dir
-from decode_bwm_depth import MESO_SCORES, SCORES
+from decode_bwm_depth import REGION_OPTIONS, score_path
 from decode_probe import probe_output
-from decode_top10 import top10_output
+from decode_top10 import centroid_output, top10_output
 from decode_v2 import REPORT_HEX_SIZE, out_name
 from make_bwm_depth import STREAMLINE_MODALITY
 from sessions import LABEL_KEYS
@@ -48,6 +48,9 @@ def main():
     for modality in ("meso", "bwm", STREAMLINE_MODALITY):
         if not top10_output(modality).exists():
             run("decode_top10.py", modality)
+    for modality in ("bwm", STREAMLINE_MODALITY):
+        if not centroid_output(modality).exists():
+            run("decode_top10.py", "--centroids-only", modality)
     for modality in ("meso", "bwm"):
         if not (REPORT_OUT / f"tuning_{modality}.pqt").exists():
             run("report_tuning.py", modality)
@@ -60,11 +63,13 @@ def main():
     run("region_variance.py", *region_flags)
     run("meso_size_scaling.py")
     run("meso_fixed_200_regions.py")
-    if not SCORES.exists():
-        run("decode_bwm_depth.py")
-    if not MESO_SCORES.exists():
-        run("decode_bwm_depth.py", "--meso-reference")
-    run("depth_profile.py")
+    for region, areas in REGION_OPTIONS.items():
+        for modality in ("bwm", "meso"):
+            if not score_path(modality, areas).exists():
+                flags = ("--meso-reference",) if modality == "meso" else ()
+                run("decode_bwm_depth.py", "--region", region, *flags)
+        run("depth_profile.py", "--region", region)
+    run("depth_profile.py", "--selection-map")
     if not (REPORT_OUT / "wheel_population.pqt").exists():
         run("population.py", cwd=WHEEL)
     run("fig_population.py", cwd=WHEEL)

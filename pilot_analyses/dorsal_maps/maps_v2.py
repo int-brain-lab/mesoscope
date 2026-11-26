@@ -10,8 +10,8 @@ from matplotlib.ticker import LogLocator
 
 from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
 from controls2 import SUBJ, opacity
-from decode_probe import probe_output, probe_positions
-from decode_top10 import top10_output
+from decode_probe import XYZ, probe_centroids, probe_output
+from decode_top10 import centroid_output, top10_output
 from decode_v2 import MIN_TRIALS, OUT_V2, REPORT_HEX_SIZE, TARGETS, excluded_sessions, out_name
 from make_bwm_depth import MAX_DEPTH_PCT, STREAMLINE_MODALITY, streamline_depth_percent, superficial_mask
 from maps import hexmap, map_grid, outline, style_map, windows_figure
@@ -34,9 +34,8 @@ def score_norm(arrays, chance):
 
 def match_decoding_observations(scores, top_scores, location):
     keys = ["target", "session", location]
-    coordinates = ["entry_x", "entry_y"] if location == "pid" else []
-    valid = scores.loc[np.isfinite(scores[["all", *coordinates]]).all(axis=1)]
-    top = top_scores.loc[np.isfinite(top_scores[["top10", *coordinates]]).all(axis=1)]
+    valid = scores.loc[np.isfinite(scores["all"])]
+    top = top_scores.loc[np.isfinite(top_scores.top10)]
     if valid.duplicated(keys).any() or top.duplicated(keys).any():
         raise ValueError(f"Duplicate decoding observations for {location}")
     shared = pd.MultiIndex.from_frame(valid[keys]).intersection(pd.MultiIndex.from_frame(top[keys]))
@@ -51,19 +50,29 @@ def load_matched_decoding():
 
 
 def load_matched_modality(modality):
+    top = pd.read_parquet(top10_output(modality))
     if modality == "meso":
         scores = pd.read_parquet(out_name(modality, REPORT_HEX_SIZE))
         scores = scores.loc[~scores.session.isin(excluded_sessions())]
     else:
         scores = pd.read_parquet(probe_output(modality))
-    return match_decoding_observations(
-        scores, pd.read_parquet(top10_output(modality)), "hex" if modality == "meso" else "pid")
+    return match_decoding_observations(scores, top, "hex" if modality == "meso" else "pid")
+
+
+def locate_decoding(frame, modality, *, top=False):
+    coords = pd.read_parquet(centroid_output(modality))
+    if top:
+        coords = coords.drop(columns=XYZ).rename(columns=dict(zip(("top_x", "top_y", "top_z"), XYZ)))
+    located = frame.merge(coords[["pid", "target", *XYZ]], on=["pid", "target"], validate="one_to_one", how="left")
+    if not np.isfinite(located[XYZ]).all().all():
+        raise ValueError(f"Missing decoder centroid for {modality}.")
+    return located
 
 
 def geometry():
     return (f"Rows show mesoscope, BWM at all depths, and BWM within {MAX_DEPTH_PCT}\\,\\% relative pial depth. "
             "Mesoscope uses 0.5\\,mm hexagons (vertex to vertex). Opacity reaches full at four animals. "
-            "BWM dots mark insertion entry points. Hemispheres are folded onto the right.")
+            "BWM dots mark centroids of the neurons used in each panel. Hemispheres are folded onto the right.")
 
 
 def plot_maps(scores, targets, value, titles, units, chance, stem, captions, intro, cmap):
@@ -77,8 +86,8 @@ def plot_maps(scores, targets, value, titles, units, chance, stem, captions, int
                     v=(value, "mean"), n=("mouse", "nunique"))
                 panels.append((g.index, g.v.to_numpy(), opacity(g.n)))
             else:
-                marks = marks.dropna(subset=["entry_x", "entry_y"]).sort_values(value)
-                panels.append(dict(x=marks.entry_x.abs(), y=marks.entry_y, v=marks[value], alpha=0.8))
+                marks = marks.sort_values(value)
+                panels.append(dict(x=marks.x.abs(), y=marks.y, v=marks[value], alpha=0.8))
         per[m] = panels
     norms = [score_norm([per[m][i][1] if m == "meso" else per[m][i]["v"] for m in ROWS], chance[t])
              for i, t in enumerate(targets)]
@@ -113,12 +122,12 @@ def tuning_observations(cohorts):
             g = df.loc[valid, key].assign(significant=sig.loc[valid]).groupby(key).significant.agg(
                 n_valid="count", n_significant="sum").reset_index()
             g = g.loc[g.n_valid.ge(MIN_NEURONS)]
+            if m != "meso":
+                g = g.join(probe_centroids(df.loc[valid]), on="pid")
             frames.append(g.assign(target=t, fraction=g.n_significant / g.n_valid))
         out = pd.concat(frames, ignore_index=True)
         if (out.n_significant.gt(out.n_valid) | out.n_valid.lt(MIN_NEURONS)).any():
             raise ValueError(f"Inconsistent tuning counts for {m}")
-        if m != "meso":
-            out = out.join(probe_positions(out.pid.unique()), on="pid")
         tables[m] = out
     return tables
 
@@ -136,10 +145,11 @@ def coverage_tables(cohorts):
     bwm = cohorts["bwm"]
     bwm = bwm.loc[bwm.n_trials.ge(MIN_TRIALS)]
     depth = bwm.depth_pct
-    probes = bwm.assign(
-        superficial=superficial_mask(depth), deep=depth.gt(MAX_DEPTH_PCT) & depth.le(100)
-    ).groupby("pid").agg(all_depths=("pid", "size"), superficial=("superficial", "sum"), deep=("deep", "sum"))
-    return tables, probes.join(probe_positions(probes.index))
+    probes = {}
+    for label, units in (("all_depths", bwm), ("superficial", bwm.loc[superficial_mask(depth)]),
+                         ("deep", bwm.loc[depth.gt(MAX_DEPTH_PCT) & depth.le(100)])):
+        probes[label] = probe_centroids(units).join(units.groupby("pid").size().rename("count"))
+    return tables, probes
 
 
 def coverage_figure(cohorts):
@@ -167,8 +177,8 @@ def coverage_figure(cohorts):
                     ax.set_title(("Unique animals", "Unique sessions", "Total neurons")[col])
             else:
                 field = ("all_depths", "superficial", "deep")[col]
-                points = probes.sort_values(field)
-                ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norms[col],
+                points = probes[field].sort_values("count")
+                ax.scatter(points.x.abs(), points.y, c=points["count"], norm=probe_norms[col],
                            cmap=cmaps[-1], s=4, alpha=0.65, edgecolors="0.2", linewidths=0.2, zorder=4)
                 ax.set_title(("All depths", f"Superficial (≤{MAX_DEPTH_PCT}%)",
                               f"Deep (>{MAX_DEPTH_PCT}%)")[col])
@@ -199,7 +209,8 @@ def coverage_figure(cohorts):
         f"Recording coverage for sessions with at least {MIN_TRIALS} trials. "
         "The top two rows bin atlas neuron coordinates in 0.5\\,mm hexagons (vertex to vertex). "
         "Neuron counts are pooled across recordings. "
-        "The bottom row shows counts at BWM probe entry points. The superficial group includes the "
+        "The bottom row places each probe at the centroid of its units in the displayed depth group. "
+        "Probes contribute a point wherever they have at least one unit. The superficial group includes the "
         f"{MAX_DEPTH_PCT}\\,\\% boundary. Units without a registered depth count only in the all-depths panel. "
         "Hemispheres are folded onto the right. Session and neuron count scales for the hexagons are logarithmic. "
         f"Animal colors are discrete, with one color for {animal_cap} or more animals. "
@@ -260,10 +271,13 @@ def main(cmap=REPORT_CMAP):
     units = ["ROC-AUC"] * 3 + ["$R^2$"] * 2
     for table, score, label in ((full, "all", "All eligible neurons"),
                                 (top, "top10", "Ten neurons ranked inside each outer training fold")):
-        plot_maps(table, TARGETS, score, titles, units, CHANCE, f"v2_decoding_{score}", captions,
+        located = {m: frame if m == "meso" else locate_decoding(frame, m, top=score == "top10")
+                   for m, frame in table.items()}
+        placement = " Top-10 centroids average the selected units across outer folds." if score == "top10" else ""
+        plot_maps(located, TARGETS, score, titles, units, CHANCE, f"v2_decoding_{score}", captions,
                   f"{label}. {geometry()} Both decoding maps use identical observations per target, "
                   f"with at least {MIN_NEURONS} valid neurons and {MIN_TRIALS} trials. "
-                  "Color scales start at chance and are shared across rows for each target.", cmap)
+                  f"Color scales start at chance and are shared across rows for each target.{placement}", cmap)
     cohorts = load_tuning()
     tuning = tuning_observations(cohorts)
     pd.concat([v.assign(modality=k) for k, v in tuning.items()]).to_csv(

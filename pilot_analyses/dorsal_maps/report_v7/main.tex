@@ -36,7 +36,7 @@ Here we decode stimulus side, choice, feedback and wheel speed from IBL mesoscop
 
 \FloatBarrier
 \section*{Results}
-\paragraph{Overview.} Table~\ref{tab:headline} summarizes held-out decoding across the matched observations in the main maps. Mesoscope estimates use 0.5\,mm hexagons. Each BWM observation is a probe insertion, plotted at its trajectory entry point. The 50\% relative-depth cutoff reduces the number of probes with at least ten eligible units (\figref{depth_coverage}).
+\paragraph{Overview.} Table~\ref{tab:headline} summarizes held-out decoding across the matched observations in the main maps. Mesoscope estimates use 0.5\,mm hexagons. Each BWM observation is a probe plotted at the centroid of the neurons used for that score. The 50\% relative-depth cutoff reduces the number of probes with at least ten eligible units (\figref{depth_coverage}).
 
 \input{figures/headline}
 
@@ -71,7 +71,7 @@ Figure~\ref{fig:depth} shows tuning and decoding in pooled Beryl VISa and VISam.
 
 Figure~\ref{fig:depth_mos} repeats the layer analysis in posterior MOs using L2/3, L5, and pooled L6.
 To approximate mesoscope coverage, the BWM analysis includes Beryl MOs units from probes
-with entry AP $<2$\,mm (\figref{mos_selection}). With 10 units per decoder, 3, 15, and 11 BWM sessions contributed
+whose MOs unit centroid is at AP $<2$\,mm (\figref{mos_selection}). With 10 units per decoder, 3, 15, and 11 BWM sessions contributed
 stimulus-side scores in those layers, respectively. One BWM session had valid scores for all
 plotted targets in all three layers.
 
@@ -123,7 +123,7 @@ Stimulus windows run from 0 to 300\,ms after stimulus onset, choice windows run 
   \item \textbf{BWM units:} good units labelled isocortex; activity is the firing rate (spike count / window length).
   \item \textbf{Excluded mesoscope sessions:} two sessions whose task and imaging clocks disagree. In both, the cross-correlation of population activity with wheel speed peaks at $-146$\,s and $-338$\,s instead of near 0, and every variable decodes at chance. Trials outside the imaging period are dropped (19 trials of one further session).
   \item \textbf{Trials:} BWM criteria for both datasets: all event times present, a choice was made, and reaction time between 0.08 and 2\,s. Sessions need at least 50 such trials (median 347 for the mesoscope and 414 for BWM).
-  \item \textbf{Spatial maps:} Mesoscope neurons are grouped in 0.5\,mm hexagons by ML--AP position. BWM units are grouped by insertion and shown at the probe entry point. Hemispheres are folded onto the right. Both decoding maps use the same eligible observations for each target and modality. Rows show mesoscope, full BWM and BWM within 50\% relative pial depth in that order.
+  \item \textbf{Spatial maps:} Mesoscope neurons are grouped in 0.5\,mm hexagons by ML--AP position. BWM units are grouped by insertion. Locations are centroids of the units used for each result, computed before folding hemispheres onto the right. Top-10 centroids weight each outer fold equally. Both decoding maps use the same eligible observations for each target and modality. Rows show mesoscope, full BWM and BWM within 50\% relative pial depth in that order.
   \item \textbf{Depth and layers:} Depth selections use the IBL atlas's \href{https://docs.internationalbrainlab.org/notebooks_external/atlas_streamlines.html}{25\,$\mu$m Allen CCF cortical streamline lookup} for local pial depth. Relative depth runs from 0\% at the pia to 100\% at the local base of isocortex. Filtered BWM maps include units with relative depths from 0\% through 50\%. Units without a streamline assignment are omitted from the depth-filtered cohort. In \figref{depth}, BWM layers come from the registered Allen CCF labels. Mesoscope ROIs are assigned to L2/3 by assumption. The comparison pools VISa and VISam. Within BWM sessions, we pool units across probes and refit decoders separately for eligible layers using the same trial folds and a fixed number of units. Mesoscope confidence intervals use a mouse bootstrap, preserving the pooled fraction for tuning and the equal-session mean for decoding. Example rasters use all eligible isocortex recordings (\figref{rasters}).
 \end{itemize}
 
@@ -160,7 +160,7 @@ We estimate Pearson correlation across the six wheel bins and all eligible trial
 \paragraph{Region and session variance (\figref{region_variance}).}
 \begin{itemize}
   \item \textbf{Mesoscope scores:} one all-neuron score per session and Beryl region (all neurons of the session in the region, at least 10), with the decoders of \figref{decoding_all}.
-  \item \textbf{BWM per probe:} one score per probe with at least ten eligible isocortex units. Assign the Beryl region at the voxel nearest 25\% relative depth within the first isocortical segment below the probe entry coordinates.
+  \item \textbf{BWM per probe:} one score per probe with at least ten eligible isocortex units. Assign the Beryl region at the three-dimensional centroid of all recorded isocortex units for that probe. Probes without a centroid label among the shared regions are omitted from this comparison.
   \item \textbf{BWM decoding paper:} the published Brain Wide Map decoding results~[2,6] (stage-2 tables), one score per session and region from all units of the region, with no minimum unit count (median 16). Each score comes with a $p$-value against 100--200 pseudo-sessions and the median of that null, which is the baseline in \figref{region_variance}. These tables have wheel velocity instead of trial-specific wheel speed.
   \item \textbf{Regions and cohort:} the 15 shared regions in the original v7 comparison. Per target, the mesoscope session IDs and all-depth BWM insertion IDs are restricted to the matched cohort used for the decoding maps. The regional analysis groups mesoscope neurons by Beryl region.
   \item \textbf{Shuffle control (mesoscope, BWM per probe):} the same decoders with the trials of all labels and of wheel speed permuted jointly, neural data untouched; 1 permutation per mesoscope score and 3 per probe, pooled per region. This plain trial permutation is less strict than the pseudo-session null of the decoding paper, which keeps the block structure, so the band can sit slightly lower, mainly for stimulus side and choice. For wheel speed the shuffled $R^2$ is not zero: the stereotyped speed profile after movement onset is still predicted from the stereotyped neural time course. In \figref{region_variance}a the baseline is shown as the 5--95th percentile and median of the shuffled scores per region (for the decoding paper: of the pseudo-session null medians); for trial-specific wheel speed it lies at $R^2 \approx 0$, under the dashed chance line.
@@ -185,7 +185,7 @@ We estimate Pearson correlation across the six wheel bins and all eligible trial
 \input{figures/windows}
 
 \figref{counts} compares animal, session and neuron coverage in 0.5\,mm atlas hexagons
-and shows cortical unit counts by relative depth at BWM probe entry points.
+and shows cortical unit counts at BWM unit centroids by relative depth.
 
 \input{figures/counts}
 

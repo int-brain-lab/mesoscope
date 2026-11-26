@@ -5,10 +5,8 @@
 Mesoscope: per session and Beryl region, all isocortex neurons of the session in
 that region (>= N_PICK), hemispheres pooled, same decoders and trial handling as
 decode_v2 (coverage, excluded sessions).
-BWM: the full-probe decodes of decode_probe.py; each probe gets the Beryl region
-at its brain entry point (histology-aligned trajectory), read off the atlas
-ENTRY_DEPTH_UM below the cortical surface. The majority Beryl region of the
-probe's isocortex units within the relative cutoff is stored as a check.
+BWM: the full-probe decodes of decode_probe.py. Each probe gets the Beryl
+region at the centroid of its recorded isocortex units.
 
 Shuffle control (--shuffle): the same decoders with the trials of all labels and of wheel
 speed permuted jointly (neural data untouched), N_SHUFFLE permutations per set; columns
@@ -24,12 +22,11 @@ import numpy as np
 import pandas as pd
 
 from common import OUT, feature_dir
-from decode_probe import probe_output
+from decode_probe import XYZ, probe_centroids, probe_output
 from decode_v2 import (MIN_TRIALS, N_PICK, OUT_V2, apply_coverage, decode_sets,
                        TARGETS, excluded_sessions, valid_pools)
 from sessions import load_session, session_files
 
-ENTRY_DEPTH_PCT = 25
 N_SHUFFLE = 1
 LABELS = ("stim_left", "choice", "reward", "wheel_y")
 
@@ -117,58 +114,18 @@ def bwm_shuffle(*, wheel=True):
     return d
 
 
-def entry_regions(positions, atlas):
-    """Beryl region nearest 25% relative depth in each entry column."""
-    from make_bwm_depth import streamline_depth_percent
-
-    regions = np.full(len(positions), None, dtype=object)
-    finite = np.isfinite(positions).all(axis=1)
-    if not finite.any():
-        return regions
-    xy = positions[finite] / 1e3
-    nz = atlas.bc.nz
-    x = np.repeat(atlas.bc.x2i(xy[:, 0], mode="clip"), nz)
-    y = np.repeat(atlas.bc.y2i(xy[:, 1], mode="clip"), nz)
-    z = np.tile(np.arange(nz), len(xy))
-    xyz = atlas.bc.i2xyz(np.c_[x, y, z])
-    depths = streamline_depth_percent(xyz * 1e3).reshape(len(xy), nz)
-    selected = []
-    rows = []
-    for i, (row, d) in enumerate(zip(np.flatnonzero(finite), depths)):
-        cortex = np.flatnonzero(np.isfinite(d))
-        if cortex.size:
-            first = np.split(cortex, np.flatnonzero(np.diff(cortex) > 1) + 1)[0]
-            selected.append(i * nz + first[np.argmin(abs(d[first] - ENTRY_DEPTH_PCT))])
-            rows.append(row)
-    if rows:
-        labels = atlas.get_labels(xyz[selected], mapping="Beryl")
-        regions[rows] = atlas.regions.id2acronym(labels)
-    return regions
-
-
 def bwm():
     from iblatlas.atlas import AllenAtlas
-    from make_bwm_depth import STREAMLINE_MODALITY
 
     ba = AllenAtlas()
     d = pd.read_parquet(probe_output("bwm"))
-    p = d.drop_duplicates("pid").set_index("pid")
-    p["region"] = entry_regions(p[["entry_x", "entry_y"]].to_numpy(), ba)
-    major = {}
-    for pid in p.index:
-        f = feature_dir(STREAMLINE_MODALITY) / f"{pid}.npz"
-        if not f.exists():
-            continue
-        with np.load(f) as z:
-            acr = ba.regions.id2acronym(z["atlas_id"], mapping="Beryl")
-        major[pid] = pd.Series(acr).mode().iloc[0]
-    p["region_units"] = pd.Series(major)
-    prior_path = OUT / "v2" / "decoding_bwm_probe_region_auc.pqt"
-    if prior_path.exists():
-        prior = pd.read_parquet(prior_path).drop_duplicates("pid").set_index("pid")
-        p[["region", "region_units"]].join(prior.region.rename("former_region")).to_csv(
-            OUT_V2 / "bwm_probe_region_audit.csv")
-    d = d.join(p[["region", "region_units"]], on="pid")
+    units = pd.read_parquet(OUT_V2 / "tuning_bwm.pqt", columns=["pid", *XYZ])
+    centroids = probe_centroids(units).reindex(d.pid.unique())
+    if not np.isfinite(centroids).all().all():
+        raise ValueError("Missing isocortex unit centroids for regional decoding.")
+    labels = ba.get_labels(centroids.to_numpy() / 1000, mapping="Beryl")
+    centroids["region"] = ba.regions.id2acronym(labels)
+    d = d.join(centroids, on="pid", validate="many_to_one")
     d.to_parquet(OUT_V2 / "decoding_bwm_probe_region_auc.pqt")
     return d
 
@@ -182,6 +139,5 @@ if __name__ == "__main__":
         sys.exit()
     b = bwm().drop_duplicates("pid")
     print(b.region.value_counts().head(20))
-    print("entry region == majority superficial-unit region:", (b.region == b.region_units).mean())
     m = meso()
     print(m.drop_duplicates(["session", "region"]).region.value_counts())

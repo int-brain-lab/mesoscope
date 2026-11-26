@@ -10,7 +10,7 @@ import pandas as pd
 import torch
 
 from common import MIN_NEURONS, bin_neurons, feature_dir
-from decode_probe import probe_output
+from decode_probe import XYZ, probe_output
 from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_SIZE,
                        WHEEL, apply_coverage, excluded_sessions, ridge, valid_pools)
 from gpu_decode import DEVICE, decode_binary, outer_train, outer_train_wheel
@@ -27,12 +27,13 @@ def top10_output(modality, *, legacy=False):
     return OUT_V2 / f"decoding_{modality}_top10{suffix}.pqt"
 
 
-def selected_scores(s, pools, *, wheel=True):
-    """Rank units inside each outer training fold, then score its held-out trials."""
+def selected_scores(s, pools, *, wheel=True, centroids_only=False):
+    """Rank units inside each outer fold and return scores or fold-averaged coordinates."""
     y_binary = (s["stim_left"], (s["choice"] == 1).astype(int), s["reward"])
     scores = {}
+    shape = (len(pools), 3) if centroids_only else len(pools)
     for i, (name, y) in enumerate(zip(BINARY, y_binary)):
-        scores[name] = np.full(len(pools), np.nan)
+        scores[name] = np.full(shape, np.nan)
         if np.bincount(y, minlength=2).min() < 5:
             continue
         x = torch.as_tensor(s["X_task"][:, :, i].T, device=DEVICE, dtype=torch.float64)
@@ -43,7 +44,10 @@ def selected_scores(s, pools, *, wheel=True):
                  if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
         if valid:
             selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
-            scores[name][valid] = decode_binary(x, selected, y, roc_auc=True)
+            if centroids_only:
+                scores[name][valid] = s["xyz"][np.stack(selected)].mean(axis=(1, 2))
+            else:
+                scores[name][valid] = decode_binary(x, selected, y, roc_auc=True)
 
     if not wheel:
         return scores
@@ -59,10 +63,41 @@ def selected_scores(s, pools, *, wheel=True):
              if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
     selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
     for target, mode in (("wheel", "speed"), ("wheel_trial", "residual")):
-        scores[target] = np.full(len(pools), np.nan)
+        scores[target] = np.full(shape, np.nan)
         if selected:
-            scores[target][valid] = ridge.decode(f, selected, y, target=mode, **WHEEL)
+            if centroids_only:
+                scores[target][valid] = s["xyz"][np.stack(selected)].mean(axis=(1, 2))
+            else:
+                scores[target][valid] = ridge.decode(f, selected, y, target=mode, **WHEEL)
     return scores
+
+
+def centroid_output(modality):
+    return OUT_V2 / f"probe_decoder_centroids_{modality}.pqt"
+
+
+def decoder_centroids(modality):
+    """Locate each mapped decoder from its input units, without refitting it."""
+    all_scores = pd.read_parquet(probe_output(modality))
+    top_scores = pd.read_parquet(top10_output(modality))
+    rows = []
+    for pid, scores in all_scores.groupby("pid"):
+        s = load_session([feature_dir(modality) / f"{pid}.npz"])
+        pools = [np.arange(len(s["xyz"]))]
+        top = selected_scores(s, pools, centroids_only=True)
+        for target, n in scores[["target", "n_neurons"]].itertuples(index=False, name=None):
+            units, = valid_pools(s, pools, target)
+            if len(units) != n:
+                raise ValueError(f"Cached decoder unit count differs for {pid}, {target}.")
+            rows.append(dict(pid=pid, target=target, **dict(zip(XYZ, s["xyz"][units].mean(axis=0))),
+                             **dict(zip(("top_x", "top_y", "top_z"), top[target][0]))))
+    centroids = pd.DataFrame(rows)
+    mapped = top_scores.loc[np.isfinite(top_scores.top10), ["pid", "target"]].merge(
+        centroids, on=["pid", "target"], how="left", validate="one_to_one")
+    if not np.isfinite(mapped[["top_x", "top_y", "top_z"]]).all().all():
+        raise ValueError(f"Missing top-10 decoder centroids for {modality}.")
+    centroids.to_parquet(centroid_output(modality), index=False)
+    print(f"{modality}: {len(centroids)} probe-target centroids", flush=True)
 
 
 def run(modality, *, wheel=True):
@@ -88,7 +123,7 @@ def run(modality, *, wheel=True):
             if len(s["xyz"]) < N_PICK:
                 continue
             pools = [np.arange(len(s["xyz"]))]
-            loc = [dict(pid=path.stem, session=p.session, entry_x=p.entry_x, entry_y=p.entry_y)]
+            loc = [dict(pid=path.stem, session=p.session)]
         if not pools:
             continue
         scores = selected_scores(s, pools, wheel=wheel)
@@ -107,8 +142,15 @@ def run(modality, *, wheel=True):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--centroids-only", action="store_true", help="Locate existing BWM decoders without refitting.")
     parser.add_argument("modality", nargs="*", default=MODALITIES)
-    for modality in parser.parse_args().modality:
+    args = parser.parse_args()
+    for modality in args.modality:
         if modality not in MODALITIES:
             parser.error(f"unsupported modality: {modality}")
-        run(modality)
+        if args.centroids_only:
+            if modality == "meso":
+                parser.error("--centroids-only requires BWM modalities")
+            decoder_centroids(modality)
+        else:
+            run(modality)

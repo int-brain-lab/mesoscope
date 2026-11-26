@@ -20,7 +20,7 @@ from decode_bwm_depth import (
     LAYERS, MOTOR, MOTOR_AP_LIMIT_MM, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
     cohort_stem, layer_units, score_path, unit_layers,
 )
-from decode_probe import probe_positions
+from decode_probe import XYZ, probe_centroids
 from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, apply_coverage, excluded_sessions
 from maps import hexmap, outline, style_map
 from plotstyle import NATURE_DOUBLE_COL_IN, NATURE_ONEHALF_COL_IN, panel_label, save_with_caption, style_axes
@@ -237,15 +237,15 @@ def mos_selection_map():
         layers = unit_layers(table.atlas_id.to_numpy(), atlas.regions, modality, MOTOR)
         units[modality] = table.loc[layers.notna() & table.n_trials.ge(MIN_TRIALS)]
     meso = units["meso"].loc[~units["meso"].session.isin(excluded_sessions())]
-    probes = probe_positions(units["bwm"].pid.unique())
-    if not np.isfinite(probes[["entry_x", "entry_y"]]).all().all():
-        raise ValueError("Missing insertion coordinates for MOs probes.")
-    included = probes.entry_y.lt(MOTOR_AP_LIMIT_MM)
+    probes = probe_centroids(units["bwm"])
+    if not np.isfinite(probes[XYZ]).all().all():
+        raise ValueError("Missing centroid coordinates for MOs probes.")
+    included = probes.y.lt(MOTOR_AP_LIMIT_MM)
 
     fig, axes = plt.subplots(1, 2, figsize=(NATURE_ONEHALF_COL_IN, 3.05))
     fig.subplots_adjust(left=0.11, right=0.98, bottom=0.23, top=0.87, wspace=0.12)
     shade = "#c8dceb"
-    for col, (ax, title) in enumerate(zip(axes, ("Mesoscope MOs coverage", "BWM MOs probe entries"))):
+    for col, (ax, title) in enumerate(zip(axes, ("Mesoscope MOs coverage", "BWM MOs probe centroids"))):
         ax.contourf(xs, ys, posterior, levels=[0.5, 1.5], colors=[shade], zorder=1)
         outline(ax, atlas)
         ax.axhline(MOTOR_AP_LIMIT_MM, color="0.25", lw=0.7, ls="--", zorder=4)
@@ -261,10 +261,10 @@ def mos_selection_map():
     hexmap(axes[0], keys, np.ones(len(keys)), Normalize(0, 1), cmap=ListedColormap([MESO_COLOR]),
            size=0.05, alpha=np.full(len(keys), 0.72)).set_zorder(4)
     excluded, selected = (probes.loc[mask] for mask in (~included, included))
-    unselected_points = axes[1].scatter(excluded.entry_x.abs(), excluded.entry_y, s=14,
+    unselected_points = axes[1].scatter(excluded.x.abs(), excluded.y, s=14,
                                         facecolors="none", edgecolors="0.4", linewidths=0.7, zorder=5,
                                         label=f"Excluded ({len(excluded)})")
-    selected_points = axes[1].scatter(selected.entry_x.abs(), selected.entry_y, s=14,
+    selected_points = axes[1].scatter(selected.x.abs(), selected.y, s=14,
                                       color=BWM_COLOR, edgecolors="white", linewidths=0.3, zorder=6,
                                       label=f"Selected ({len(selected)})")
     fig.legend(handles=[Patch(facecolor=shade, label="Posterior MOs"), Patch(facecolor=MESO_COLOR, label="MOs ROI coverage"),
@@ -273,10 +273,9 @@ def mos_selection_map():
         fig, OUT_V2 / "si_mos_selection", [
             "Mesoscope MOs ROIs shown as occupied 0.1\\,mm hexagons. All MOs ROIs in eligible sessions "
             "contribute to the mesoscope reference.",
-            "BWM entry points for probes with units in the MOs layers used in the layer analysis. "
-            f"Filled markers show the {len(selected)} probes selected by entry AP; open markers show the "
-            f"{len(excluded)} excluded probes. A probe can enter outside the shaded region and record MOs units "
-            "along its trajectory.",
+            "BWM probe centroids across units in the MOs layers used in the layer analysis. "
+            f"Filled markers show the {len(selected)} probes selected by centroid AP. Open markers show the "
+            f"{len(excluded)} excluded probes.",
         ], "mos_selection",
         intro=f"Dorsal view of posterior MOs (shaded), with hemispheres folded onto the right. "
               f"The dashed line marks AP $={MOTOR_AP_LIMIT_MM:g}$\\,mm. BWM probes posterior to this line "
@@ -364,7 +363,7 @@ def main(areas=REGIONS):
              "BWM layers use the registered Allen CCF labels and pool L6a with L6b. ")
     if is_motor:
         intro += (
-            f"BWM includes Beryl MOs units from probes with entry AP $<{MOTOR_AP_LIMIT_MM:g}$\\,mm "
+            f"BWM includes Beryl MOs units from probes with MOs centroid AP $<{MOTOR_AP_LIMIT_MM:g}$\\,mm "
             "to approximate mesoscope coverage. The mesoscope reference uses all recorded MOs ROIs. "
             "The analysis uses L2/3, L5 and L6. "
         )
