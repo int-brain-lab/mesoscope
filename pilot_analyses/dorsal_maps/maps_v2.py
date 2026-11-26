@@ -4,7 +4,9 @@ import argparse
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.colors import Normalize
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import LogNorm, Normalize, SymLogNorm
+from matplotlib.ticker import LogLocator
 
 from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
 from controls2 import SUBJ, opacity
@@ -12,7 +14,7 @@ from decode_probe import probe_output, probe_positions
 from decode_top10 import top10_output
 from decode_v2 import MIN_TRIALS, OUT_V2, REPORT_HEX_SIZE, TARGETS, excluded_sessions, out_name
 from make_bwm_depth import MAX_DEPTH_PCT, STREAMLINE_MODALITY, streamline_depth_percent, superficial_mask
-from maps import map_grid, windows_figure
+from maps import hexmap, map_grid, outline, style_map, windows_figure
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
 
 REPORT_CMAP = "plasma"
@@ -83,7 +85,7 @@ def plot_maps(scores, targets, value, titles, units, chance, stem, captions, int
     map_grid(per, titles, units, norms, stem, captions, stem, intro=intro, rows=ROWS, row_names=ROW_NAME,
              size=REPORT_HEX_SIZE, out_dir=OUT_V2, cmap=plt.get_cmap(cmap),
              cbar_ticks=[np.linspace(n.vmin, n.vmax, 3) for n in norms],
-             cbar_format="%.0f" if value == "n_valid" else "%.2f")
+             cbar_format="%.2f")
 
 
 def load_tuning():
@@ -93,7 +95,7 @@ def load_tuning():
     return {"meso": meso, "bwm": bwm, STREAMLINE_MODALITY: bwm.loc[superficial_mask(bwm.depth_pct)].copy()}
 
 
-def tuning_observations(cohorts, *, coverage=False):
+def tuning_observations(cohorts):
     tables = {}
     for m, data in cohorts.items():
         df = data.loc[data.n_trials.ge(MIN_TRIALS)].copy()
@@ -101,10 +103,8 @@ def tuning_observations(cohorts, *, coverage=False):
             df["hex"] = bin_neurons(df[["x", "y", "z"]].to_numpy(), size=REPORT_HEX_SIZE)
         key = ["session", "hex" if m == "meso" else "pid"]
         frames = []
-        for t in ("coverage",) if coverage else TARGETS:
-            if coverage:
-                valid = sig = pd.Series(True, index=df.index)
-            elif t in VARIABLES:
+        for t in TARGETS:
+            if t in VARIABLES:
                 p = df[f"p_{t}"]
                 valid, sig = p.notna(), p.lt(ALPHA)
             else:
@@ -121,6 +121,92 @@ def tuning_observations(cohorts, *, coverage=False):
             out = out.join(probe_positions(out.pid.unique()), on="pid")
         tables[m] = out
     return tables
+
+
+def coverage_tables(cohorts):
+    """Pool recorded units in atlas hexagons and count BWM units by insertion."""
+    tables = {}
+    hex_area_um2 = (3 * np.sqrt(3) / 2) * (REPORT_HEX_SIZE * 1000)**2
+    for modality in ("meso", "bwm"):
+        data = cohorts[modality]
+        units = data.loc[data.n_trials.ge(MIN_TRIALS)]
+        keys = bin_neurons(units[["x", "y", "z"]].to_numpy(), size=REPORT_HEX_SIZE)
+        counts = units.assign(hex=keys, mouse=units.session.map(SUBJ)).groupby("hex").agg(
+            animals=("mouse", "nunique"), sessions=("session", "nunique"), units=("session", "size"))
+        tables[modality] = counts.assign(density=100 * counts.units / hex_area_um2)
+
+    bwm = cohorts["bwm"]
+    bwm = bwm.loc[bwm.n_trials.ge(MIN_TRIALS)]
+    depth = bwm.depth_pct
+    probes = bwm.assign(
+        superficial=superficial_mask(depth), deep=depth.gt(MAX_DEPTH_PCT) & depth.le(100)
+    ).groupby("pid").agg(all_depths=("pid", "size"), superficial=("superficial", "sum"), deep=("deep", "sum"))
+    return tables, probes.join(probe_positions(probes.index))
+
+
+def coverage_figure(cohorts):
+    tables, probes = coverage_tables(cohorts)
+    metrics = ("animals", "sessions", "density")
+    pooled = pd.concat(tables.values())
+    norms = [Normalize(1, max(2, pooled.animals.max())),
+             LogNorm(1, max(2, pooled.sessions.max())),
+             LogNorm(pooled.density.min(), max(pooled.density.max(), 2 * pooled.density.min()))]
+    probe_norm = SymLogNorm(linthresh=1, vmin=0, vmax=probes.all_depths.max())
+    cmap = plt.get_cmap("viridis")
+    fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 6.65))
+    grid = fig.add_gridspec(5, 3, height_ratios=(1, 1, 0.065, 1, 0.065),
+                           left=0.15, right=0.96, bottom=0.075, top=0.95, hspace=0.41, wspace=0.22)
+
+    for row, name in enumerate(("Mesoscope", "BWM", "BWM probes")):
+        for col, metric in enumerate(metrics):
+            ax = fig.add_subplot(grid[row if row < 2 else 3, col])
+            if row < 2:
+                table = tables["meso" if row == 0 else "bwm"]
+                hexmap(ax, table.index, table[metric], norms[col], cmap=cmap, size=REPORT_HEX_SIZE)
+                if row == 0:
+                    ax.set_title(("Unique animals", "Unique sessions", "Neuron density")[col])
+            else:
+                field = ("all_depths", "superficial", "deep")[col]
+                points = probes.sort_values(field)
+                ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norm,
+                           cmap=cmap, s=16, edgecolors="0.2", linewidths=0.2, zorder=4)
+                ax.set_title(("All depths", f"Superficial (≤{MAX_DEPTH_PCT}%)",
+                              f"Deep (>{MAX_DEPTH_PCT}%)")[col])
+            outline(ax)
+            style_map(ax, row, col, 3)
+            panel_label(ax, chr(97 + 3 * row + col), x=0.02, y=1.02)
+            if col == 0:
+                bounds = ax.get_position()
+                fig.text(0.045, bounds.y0 + bounds.height / 2, name,
+                         rotation=90, ha="center", va="center", fontweight="bold")
+
+    for col, (norm, label, ticks) in enumerate(zip(
+        norms, ("animals per bin", "sessions per bin", r"units / 100 $\mu$m$^2$"),
+        ([1, *range(5, pooled.animals.max() + 1, 5)], LogLocator(), LogLocator()),
+    )):
+        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=fig.add_subplot(grid[2, col]),
+                            orientation="horizontal", ticks=ticks, format="%g", label=label)
+        cbar.ax.xaxis.set_label_position("top")
+        cbar.minorticks_off()
+    probe_ticks = [tick for tick in (0, 1, 10, 100, 1000) if tick <= probe_norm.vmax]
+    cbar = fig.colorbar(ScalarMappable(norm=probe_norm, cmap=cmap), cax=fig.add_subplot(grid[4, :]),
+                        orientation="horizontal", ticks=probe_ticks, format="%g", label="units per probe")
+    cbar.minorticks_off()
+
+    intro = (
+        f"Recording coverage for sessions with at least {MIN_TRIALS} trials. "
+        "The top two rows bin atlas neuron coordinates in 0.5\\,mm hexagons (vertex to vertex). "
+        "Neuron density is the pooled count across recordings divided by the plotted hexagon area. "
+        "The bottom row shows counts at BWM probe entry points. The superficial group includes the "
+        f"{MAX_DEPTH_PCT}\\,\\% boundary. Units without a registered depth count only in the all-depths panel. "
+        "Hemispheres are folded onto the right. Session and density scales are logarithmic. "
+        "The common probe scale is logarithmic above one and shows zero counts."
+    )
+    captions = ["Mesoscope animals.", "Mesoscope sessions.", "Mesoscope neuron density.",
+                "BWM animals.", "BWM sessions.", "BWM neuron density.",
+                "All cortical units per probe.", "Superficial units per probe.", "Deep units per probe."]
+    save_with_caption(fig, OUT_V2 / "v2_counts", captions, "v2_counts", intro=intro)
+    plt.close(fig)
 
 
 def summary_figure(full, top):
@@ -185,10 +271,7 @@ def main(cmap=REPORT_CMAP):
               "are averaged equally across sessions. Task tests use within-block permutation tests ($p<0.05$). "
               "Wheel tests use two-sided 95\\,\\% Pearson intervals from 3,000 resamples of contiguous "
               "10-trial blocks. Trial-specific tuning first removes the mean profile of each signal.", cmap)
-    plot_maps(tuning_observations(cohorts, coverage=True), ("coverage",), "n_valid", ["Neural coverage"],
-              ["units per observation"], {"coverage": 0}, "v2_counts",
-              ["Mean units per mesoscope session and hexagon, and units per BWM probe."],
-              f"{geometry()} Includes observations with at least {MIN_NEURONS} units and {MIN_TRIALS} trials.", cmap)
+    coverage_figure(cohorts)
     summary_figure(full, top)
     windows_figure(OUT_V2)
 
@@ -196,4 +279,9 @@ def main(cmap=REPORT_CMAP):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cmap", default=REPORT_CMAP)
-    main(parser.parse_args().cmap)
+    parser.add_argument("--coverage-only", action="store_true", help="Rebuild only the coverage figure.")
+    args = parser.parse_args()
+    if args.coverage_only:
+        coverage_figure(load_tuning())
+    else:
+        main(args.cmap)
