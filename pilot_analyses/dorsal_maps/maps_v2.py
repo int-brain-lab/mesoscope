@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import BoundaryNorm, LogNorm, Normalize
-from matplotlib.ticker import LogLocator, MaxNLocator
+from matplotlib.ticker import LogLocator
 
 from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
 from controls2 import SUBJ, opacity
@@ -150,8 +150,8 @@ def coverage_figure(cohorts):
     norms = [BoundaryNorm(np.arange(0.5, animal_cap + 1), animal_cap, clip=True),
              LogNorm(1, max(2, pooled.sessions.max())),
              LogNorm(1, max(2, pooled.units.max()))]
-    depth_norm = Normalize(0, probes[["superficial", "deep"]].max().max())
-    probe_norms = (Normalize(0, probes.all_depths.max()), depth_norm, depth_norm)
+    depth_norm = Normalize(0, 50, clip=True)
+    probe_norms = (Normalize(0, 100, clip=True), depth_norm, depth_norm)
     cmaps = (plt.get_cmap("rainbow", animal_cap), "Blues", "Reds")
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 6.65))
     grid = fig.add_gridspec(5, 3, height_ratios=(1, 1, 0.065, 1, 0.065),
@@ -190,8 +190,10 @@ def coverage_figure(cohorts):
         cbar.minorticks_off()
         if col == 0:
             cbar.set_ticks(ticks, labels=["1", "3", "6", "9", "12", f"{animal_cap}+"])
-        fig.colorbar(ScalarMappable(norm=probe_norms[col], cmap=cmaps[-1]), cax=fig.add_subplot(grid[4, col]),
-                     orientation="horizontal", ticks=MaxNLocator(nbins=4, integer=True), label="units per probe")
+        probe_ticks = (0, 25, 50, 75, 100) if col == 0 else (0, 10, 20, 30, 40, 50)
+        cbar = fig.colorbar(ScalarMappable(norm=probe_norms[col], cmap=cmaps[-1]),
+                            cax=fig.add_subplot(grid[4, col]), orientation="horizontal", label="units per probe")
+        cbar.set_ticks(probe_ticks, labels=[*map(str, probe_ticks[:-1]), f"{probe_ticks[-1]}+"])
 
     intro = (
         f"Recording coverage for sessions with at least {MIN_TRIALS} trials. "
@@ -201,7 +203,7 @@ def coverage_figure(cohorts):
         f"{MAX_DEPTH_PCT}\\,\\% boundary. Units without a registered depth count only in the all-depths panel. "
         "Hemispheres are folded onto the right. Session and neuron count scales for the hexagons are logarithmic. "
         f"Animal colors are discrete, with one color for {animal_cap} or more animals. "
-        "Probe counts use linear scales, with matching limits for superficial and deep panels."
+        "Probe counts use linear color scales capped at 100 for all depths and 50 for superficial and deep."
     )
     captions = ["Mesoscope animals.", "Mesoscope sessions.", "Mesoscope neuron counts.",
                 "BWM animals.", "BWM sessions.", "BWM neuron counts.",
