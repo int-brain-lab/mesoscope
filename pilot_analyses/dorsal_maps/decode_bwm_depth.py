@@ -1,4 +1,4 @@
-"""Refit fixed-size VISa and VISam decoders by cortical layer for Figure 5.
+"""Refit fixed-size VISa/VISam or MOs decoders by registered cortical layer.
 
 Run python decode_bwm_depth.py to cache one draw-averaged row per eligible BWM
 session and layer. Add --meso-reference to fit the pooled mesoscope scores.
@@ -17,28 +17,32 @@ from sessions import load_session, session_files
 N_UNITS = 10
 N_DRAWS = 5
 REGIONS = ("VISa", "VISam")
-REGION_LABEL = " and ".join(REGIONS)
-REGION_STEM = "_".join(REGIONS)
+MOTOR = ("MOs",)
+REGION_OPTIONS = {"visual": REGIONS, "mos": MOTOR}
 LAYERS = ("L2/3", "L4", "L5", "L6")
-SCORES = OUT_V2 / f"report_v7_bwm_{REGION_STEM}_layer_n{N_UNITS}_scores.pqt"
-MESO_SCORES = OUT_V2 / f"report_v7_meso_{REGION_STEM}_layer_n{N_UNITS}_reference.pqt"
-ALLEN_LAYERS = {
-    f"{region}{suffix}": layer
-    for region in REGIONS
-    for suffix, layer in zip(("2/3", "4", "5", "6a", "6b"), (*LAYERS, "L6"))
-}
+MOTOR_LAYERS = ("L2/3", "L5", "L6")
+LAYER_SUFFIXES = {"2/3": "L2/3", "4": "L4", "5": "L5", "6a": "L6", "6b": "L6"}
 
 
-def unit_layers(atlas_ids, regions, modality):
+def score_path(modality, areas):
+    stem = "_".join(areas)
+    name = "reference" if modality == "meso" else "scores"
+    return OUT_V2 / f"report_v7_{modality}_{stem}_layer_n{N_UNITS}_{name}.pqt"
+
+
+def unit_layers(atlas_ids, regions, modality, areas=REGIONS):
     """Return measured BWM layers and the assumed mesoscope layer in the selected regions."""
-    in_region = np.isin(regions.id2acronym(atlas_ids, mapping="Beryl"), REGIONS)
+    in_region = np.isin(regions.id2acronym(atlas_ids, mapping="Beryl"), areas)
     if modality == "meso":
         return pd.Series(np.where(in_region, LAYERS[0], None))
     allen = pd.Series(regions.id2acronym(atlas_ids, mapping="Allen"))
-    return allen.where(in_region).map(ALLEN_LAYERS)
+    layers = MOTOR_LAYERS if areas == MOTOR else LAYERS
+    labels = {f"{area}{suffix}": layer for area in areas
+              for suffix, layer in LAYER_SUFFIXES.items() if layer in layers}
+    return allen.where(in_region).map(labels)
 
 
-def layer_units(modality):
+def layer_units(modality, areas=REGIONS):
     """Find units and their layer labels in sessions with enough usable trials."""
     groups = session_files(modality, report=True)
     excluded = excluded_sessions() if modality == "meso" else set()
@@ -52,7 +56,7 @@ def layer_units(modality):
             with np.load(path) as z:
                 choice = apply_coverage(sid, {"choice": z["choice"]}, modality)["choice"]
                 n_trials.add(len(choice))
-                layers = unit_layers(z["atlas_id"], regions, modality)
+                layers = unit_layers(z["atlas_id"], regions, modality, areas)
                 keep = np.flatnonzero(layers.notna())
                 if keep.size:
                     session_units.append(pd.DataFrame({
@@ -64,7 +68,7 @@ def layer_units(modality):
         if n_trials.pop() >= MIN_TRIALS:
             rows.extend(session_units)
     if not rows:
-        raise ValueError(f"No eligible {modality} features in {REGION_LABEL}.")
+        raise ValueError(f"No eligible {modality} features in {' and '.join(areas)}.")
     return groups, pd.concat(rows, ignore_index=True)
 
 
@@ -85,8 +89,8 @@ def fit_session(sid, session, pools):
     })
 
 
-def regional_scores(modality):
-    groups, units = layer_units(modality)
+def regional_scores(modality, areas=REGIONS):
+    groups, units = layer_units(modality, areas)
     pools = units.groupby(["session", "layer"], sort=False).unit.agg(list)
     eligible = pools[pools.str.len().ge(N_UNITS)].groupby(level="session")
     scores = []
@@ -102,11 +106,14 @@ def regional_scores(modality):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", choices=REGION_OPTIONS, default="visual")
     parser.add_argument("--meso-reference", action="store_true",
                         help="Fit the mesoscope reference using whole-session ROI pools.")
     args = parser.parse_args()
-    modality, path = ("meso", MESO_SCORES) if args.meso_reference else ("bwm", SCORES)
-    scores = regional_scores(modality)
+    modality = "meso" if args.meso_reference else "bwm"
+    areas = REGION_OPTIONS[args.region]
+    path = score_path(modality, areas)
+    scores = regional_scores(modality, areas)
     OUT_V2.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.pqt")
     scores.to_parquet(tmp, index=False)

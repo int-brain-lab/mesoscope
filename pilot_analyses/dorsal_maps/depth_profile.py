@@ -1,8 +1,10 @@
-"""Plot VISa and VISam tuning and fixed-size decoding by registered cortical layer.
+"""Plot VISa/VISam or MOs tuning and fixed-size decoding by registered cortical layer.
 
 Run decode_bwm_depth.py with and without --meso-reference to generate the
 decoder caches, then run python depth_profile.py to regenerate Figure 5.
 """
+import argparse
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -11,18 +13,17 @@ from matplotlib.ticker import MaxNLocator
 
 from common import ALPHA, OUT, VARIABLES
 from decode_bwm_depth import (
-    LAYERS, MESO_SCORES, N_DRAWS, N_UNITS, REGION_STEM, SCORES, layer_units, unit_layers,
+    LAYERS, MOTOR, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
+    layer_units, score_path, unit_layers,
 )
 from decode_v2 import OUT_V2, TARGETS, apply_coverage
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
 from sessions import load_session
 
 
-CATEGORIES = np.arange(len(LAYERS))
 PANEL_TARGETS = VARIABLES + ("wheel",)
 TITLE = {"stim": "Stimulus side", "choice": "Choice", "feedback": "Feedback",
          "wheel": "Wheel speed"}
-WHEEL_CACHE = OUT_V2 / f"report_v7_{REGION_STEM}_layer_wheel.pqt"
 BWM_COLOR = "tab:purple"
 MESO_COLOR = "tab:green"
 N_BOOTSTRAP = 10_000
@@ -65,14 +66,14 @@ def collect_wheel(cohorts):
     return pd.concat(rows, ignore_index=True)
 
 
-def tuning_flags(modality, units, wheel):
+def tuning_flags(modality, units, wheel, areas):
     columns = ["session", "atlas_id", *(f"p_{v}" for v in VARIABLES)]
     tun = pd.read_parquet(OUT_V2 / f"tuning_{modality}.pqt", columns=columns,
                           filters=[("session", "in", units.session.unique().tolist())])
     tun["unit"] = tun.groupby("session", sort=False).cumcount()
     tun = units.merge(tun, on=["session", "unit"], how="left", validate="one_to_one")
     if tun.atlas_id.isna().any() or not unit_layers(
-        tun.atlas_id.to_numpy(), BrainRegions(), modality
+        tun.atlas_id.to_numpy(), BrainRegions(), modality, areas
     ).eq(tun.layer).all():
         raise ValueError(f"Tuning cache does not match the {modality} unit layers.")
     for v in VARIABLES:
@@ -96,7 +97,7 @@ def mouse_interval(values, animals):
 
 
 def plot_meso(ax, mean, lo, hi):
-    x = CATEGORIES[0]
+    x = 0
     ax.vlines(x, lo, hi, color=MESO_COLOR, lw=1, zorder=4)
     ax.plot([x, x], [lo, hi], "_", color=MESO_COLOR, ms=4, zorder=4)
     ax.plot(x, mean, "D", color=MESO_COLOR, ms=3.5, zorder=5, label="Mesoscope")
@@ -111,23 +112,24 @@ def save_summary(summary, filename):
     return summary
 
 
-def plot_tuning(axes, bwm, meso, animals):
+def plot_tuning(axes, bwm, meso, animals, layers):
+    categories = np.arange(len(layers))
     grouped = bwm.groupby("layer")
     stats, maxima = [], []
     for ax, v in zip(axes, PANEL_TARGETS):
-        k = grouped[v].sum().reindex(LAYERS, fill_value=0).to_numpy(dtype=float)
-        n = grouped[v].count().reindex(LAYERS, fill_value=0).to_numpy()
+        k = grouped[v].sum().reindex(layers, fill_value=0).to_numpy(dtype=float)
+        n = grouped[v].count().reindex(layers, fill_value=0).to_numpy()
         good = n > 0
         lo, hi = np.full(len(n), np.nan), np.full(len(n), np.nan)
         lo[good], hi[good] = wilson(k[good], n[good])
         fraction = np.divide(k, n, out=np.full(len(n), np.nan), where=good)
-        ax.fill_between(CATEGORIES, lo, hi, color=BWM_COLOR, alpha=0.16, lw=0)
-        ax.plot(CATEGORIES, fraction, "o-", color=BWM_COLOR, ms=3, lw=0.8)
+        ax.fill_between(categories, lo, hi, color=BWM_COLOR, alpha=0.16, lw=0)
+        ax.plot(categories, fraction, "o-", color=BWM_COLOR, ms=3, lw=0.8)
         mean, meso_lo, meso_hi, n_mice = mouse_interval(meso[v], meso.session.map(animals))
         plot_meso(ax, mean, meso_lo, meso_hi)
         maxima.append(max(hi[good].max(initial=0), mean, meso_hi))
         stats.append(pd.DataFrame({
-            "target": v, "layer": LAYERS, "bwm_n": n, "bwm_fraction": fraction,
+            "target": v, "layer": layers, "bwm_n": n, "bwm_fraction": fraction,
             "wilson_lo": lo, "wilson_hi": hi, "meso_fraction": mean,
             "meso_ci_lo": meso_lo, "meso_ci_hi": meso_hi,
             "meso_n": meso[v].count(), "meso_n_mice": n_mice,
@@ -135,29 +137,30 @@ def plot_tuning(axes, bwm, meso, animals):
     return pd.concat(stats, ignore_index=True), maxima
 
 
-def plot_decoding(axes, bwm, meso, animals):
+def plot_decoding(axes, bwm, meso, animals, layers):
+    categories = np.arange(len(layers))
     grouped = bwm.groupby("layer")[list(TARGETS)]
-    means, sem, counts = (grouped.mean().reindex(LAYERS), grouped.sem().reindex(LAYERS),
-                          grouped.count().reindex(LAYERS, fill_value=0))
+    means, sem, counts = (grouped.mean().reindex(layers), grouped.sem().reindex(layers),
+                          grouped.count().reindex(layers, fill_value=0))
     groups = meso.session.map(animals)
     ref = pd.DataFrame({v: mouse_interval(meso[v], groups) for v in TARGETS},
                        index=["meso_mean_score", "meso_ci_lo", "meso_ci_hi", "meso_n_mice"])
     stats = []
     for v in TARGETS:
         stats.append(pd.DataFrame({
-            "target": v, "layer": LAYERS, "n_sessions": counts[v], "n_units": N_UNITS,
+            "target": v, "layer": layers, "n_sessions": counts[v], "n_units": N_UNITS,
             "n_draws": N_DRAWS, "mean_score": means[v], "sem": sem[v],
             "meso_n_sessions": meso[v].count(),
         }).assign(**ref[v].to_dict()))
     for ax, v in zip(axes, PANEL_TARGETS):
         lo, hi = means[v] - sem[v], means[v] + sem[v]
-        ax.fill_between(CATEGORIES, lo, hi, color=BWM_COLOR, alpha=0.16, lw=0)
+        ax.fill_between(categories, lo, hi, color=BWM_COLOR, alpha=0.16, lw=0)
         valid = sem[v].notna()
         isolated = valid & ~valid.shift(1, fill_value=False) & ~valid.shift(-1, fill_value=False)
         if isolated.any():
-            ax.errorbar(CATEGORIES[isolated], means.loc[isolated, v], yerr=sem.loc[isolated, v],
+            ax.errorbar(categories[isolated], means.loc[isolated, v], yerr=sem.loc[isolated, v],
                         fmt="none", ecolor=BWM_COLOR, elinewidth=0.8, capsize=2)
-        ax.plot(CATEGORIES, means[v], "o-", color=BWM_COLOR, ms=3, lw=0.8, label="BWM")
+        ax.plot(categories, means[v], "o-", color=BWM_COLOR, ms=3, lw=0.8, label="BWM")
         plot_meso(ax, *ref[v].iloc[:3])
     limits = []
     for variables, chance in ((VARIABLES, 0.5), (("wheel",), 0)):
@@ -169,55 +172,62 @@ def plot_decoding(axes, bwm, meso, animals):
     return pd.concat(stats, ignore_index=True), limits
 
 
-def format_row(axes, letters):
+def format_row(axes, letters, layers):
     for ax, v, letter in zip(axes, PANEL_TARGETS, letters):
         ax.set_title(TITLE[v], fontsize=7)
-        ax.set_xlim(-0.32, len(LAYERS) - 0.68)
+        ax.set_xlim(-0.32, len(layers) - 0.68)
         style_axes(ax, categorical_x=True)
-        ax.set_xticks(CATEGORIES, LAYERS)
+        ax.set_xticks(np.arange(len(layers)), layers)
         panel_label(ax, letter, x=-0.10, y=1.08)
 
 
-def load_data():
-    bwm, meso = pd.read_parquet(SCORES), pd.read_parquet(MESO_SCORES)
+def load_data(areas):
+    bwm, meso = (pd.read_parquet(score_path(m, areas)) for m in ("bwm", "meso"))
     for frame, args in ((bwm, ""), (meso, " --meso-reference")):
         if set(frame.n_units) != {N_UNITS} or set(frame.n_draws) != {N_DRAWS}:
-            raise ValueError(f"Decoder settings changed. Run python decode_bwm_depth.py{args}.")
-    cohorts = {m: layer_units(m) for m in ("bwm", "meso")}
-    if WHEEL_CACHE.exists():
-        wheel = pd.read_parquet(WHEEL_CACHE)
+            region = " --region mos" if areas == MOTOR else ""
+            raise ValueError(f"Decoder settings changed. Run python decode_bwm_depth.py{region}{args}.")
+    cohorts = {m: layer_units(m, areas) for m in ("bwm", "meso")}
+    wheel_cache = OUT_V2 / f"report_v7_{'_'.join(areas)}_layer_wheel.pqt"
+    if wheel_cache.exists():
+        wheel = pd.read_parquet(wheel_cache)
     else:
         wheel = collect_wheel(cohorts)
-        wheel.to_parquet(WHEEL_CACHE, index=False)
-    bwm_t, meso_t = (tuning_flags(m, cohort[1], wheel.loc[wheel.modality == m])
+        wheel.to_parquet(wheel_cache, index=False)
+    bwm_t, meso_t = (tuning_flags(m, cohort[1], wheel.loc[wheel.modality == m], areas)
                      for m, cohort in cohorts.items())
     return bwm, meso, bwm_t, meso_t
 
 
-def plot_matched_sessions(axes, bwm):
+def plot_matched_sessions(axes, bwm, layers, filename):
     scores = bwm.set_index(["session", "layer"]).sort_index()
     complete = scores[list(PANEL_TARGETS)].notna().all(axis=1).groupby("session").sum()
-    matched = scores.loc[scores.index.get_level_values("session").isin(complete[complete.eq(len(LAYERS))].index)]
+    matched = scores.loc[scores.index.get_level_values("session").isin(complete[complete.eq(len(layers))].index)]
     if matched.empty:
-        raise ValueError("No BWM sessions with valid scores in all four layers.")
-    matched.reset_index().to_csv(OUT_V2 / "si_depth_matched_sessions.csv", index=False, float_format="%.6f")
+        raise ValueError(f"No BWM sessions with valid scores in all {len(layers)} layers.")
+    matched.reset_index().to_csv(OUT_V2 / filename, index=False, float_format="%.6f")
     groups = matched.groupby("session")
     for i, (sid, frame) in enumerate(groups, start=1):
-        frame = frame.droplevel("session").reindex(LAYERS)
+        frame = frame.droplevel("session").reindex(layers)
         label = f"Session {i} ({sid[:8]})" if len(groups) > 1 else f"Session {sid[:8]}"
+        marker, line = (("o", "-"), ("s", "--"), ("^", ":"), ("D", "-."))[(i - 1) % 4]
         for ax, v in zip(axes, PANEL_TARGETS):
-            ax.plot(CATEGORIES, frame[v], marker=("o", "s", "^")[(i - 1) % 3],
-                    color=BWM_COLOR, ls=("-", "--", ":")[(i - 1) % 3], lw=0.9, ms=3,
-                    label=label)
+            ax.plot(np.arange(len(layers)), frame[v], marker=marker, color=BWM_COLOR, ls=line,
+                    lw=0.9, ms=3, label=label)
     return matched
 
 
-def main():
+def main(areas=REGIONS):
+    is_motor = areas == MOTOR
+    layers = MOTOR_LAYERS if is_motor else LAYERS
+    stem = "si_depth_mos" if is_motor else "si_depth"
+    region_label = "Beryl MOs" if is_motor else "pooled Beryl VISa and VISam"
+    layer_count = "three" if is_motor else "four"
     animals = pd.read_csv(OUT / "session_subjects.csv").set_index("session").subject
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 5.5), layout="constrained")
     grid = fig.add_gridspec(6, 4, height_ratios=(0.13, 1, 0.13, 1, 0.36, 1))
     for row, title in ((0, "Single-unit tuning"), (2, f"Decoding with {N_UNITS} units"),
-                       (4, "BWM decoding in sessions with all four layers")):
+                       (4, f"BWM decoding in sessions with all {layer_count} layers")):
         heading = fig.add_subplot(grid[row, :])
         heading.set_axis_off()
         heading.text(0.5, 0.83 if row == 4 else 0.5, title, ha="center", va="center", fontsize=8)
@@ -226,19 +236,19 @@ def main():
     a = [fig.add_subplot(grid[1, col]) for col in range(4)]
     b = [fig.add_subplot(grid[3, col], sharex=a[col]) for col in range(4)]
     c = [fig.add_subplot(grid[5, col], sharex=a[col]) for col in range(4)]
-    format_row(a, "abcd")
-    format_row(b, "efgh")
-    format_row(c, "ijkl")
-    bwm, meso, bwm_t, meso_t = load_data()
+    format_row(a, "abcd", layers)
+    format_row(b, "efgh", layers)
+    format_row(c, "ijkl", layers)
+    bwm, meso, bwm_t, meso_t = load_data(areas)
     if pd.concat([meso.session, meso_t.session]).map(animals).isna().any():
         raise ValueError("Missing mesoscope mouse labels for the confidence intervals.")
-    tuning, maxima = plot_tuning(a, bwm_t, meso_t, animals)
-    decoding, limits = plot_decoding(b, bwm, meso, animals)
-    matched = plot_matched_sessions(c, bwm)
+    tuning, maxima = plot_tuning(a, bwm_t, meso_t, animals, layers)
+    decoding, limits = plot_decoding(b, bwm, meso, animals, layers)
+    matched = plot_matched_sessions(c, bwm, layers, f"{stem}_matched_sessions.csv")
     matched_heading.legend(*c[0].get_legend_handles_labels(), loc="lower center", bbox_to_anchor=(0.5, -0.1),
                            ncol=matched.index.get_level_values("session").nunique(), frameon=False, fontsize=6.5)
-    save_summary(tuning, "si_depth_profile.csv")
-    summary = save_summary(decoding, "si_depth_decoding.csv")
+    save_summary(tuning, f"{stem}_profile.csv")
+    summary = save_summary(decoding, f"{stem}_decoding.csv")
     for ax, high in zip(a, [max(maxima[:3])] * 3 + [maxima[3]]):
         ax.set_ylim(0, min(1, 1.12 * high))
     for i, (axes, variables, chance) in enumerate(((b[:3] + c[:3], VARIABLES, 0.5),
@@ -282,13 +292,18 @@ def main():
         "Each point averages the same draws used in the middle row. The y-axis ranges match the middle row.",
         "Choice ROC-AUC.", "Feedback ROC-AUC.", "Wheel-speed $R^2$.",
     ]
-    save_with_caption(fig, OUT_V2 / "si_depth_profile", caps, "v2_depth_profile",
-                      intro="Tuning and decoding by cortical layer for pooled Beryl VISa and VISam. "
-                            "BWM layers use the registered Allen CCF labels and pool L6a with L6b. "
-                            "Mesoscope ROIs are assigned to L2/3 (green diamonds). "
-                            "Vertical whiskers show 95\\,\\% confidence intervals from resampling mice.")
+    intro = (f"Tuning and decoding by cortical layer for {region_label}. "
+             "BWM layers use the registered Allen CCF labels and pool L6a with L6b. ")
+    if is_motor:
+        intro += "MOs is agranular, so the analysis uses L2/3, L5 and L6. "
+    intro += ("Mesoscope ROIs are assigned to L2/3 (green diamonds). "
+              "Vertical whiskers show 95\\,\\% confidence intervals from resampling mice.")
+    label = "v2_depth_mos" if is_motor else "v2_depth_profile"
+    save_with_caption(fig, OUT_V2 / f"{stem}_profile", caps, label, intro=intro)
     plt.close(fig)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", choices=REGION_OPTIONS, default="visual")
+    main(REGION_OPTIONS[parser.parse_args().region])
