@@ -150,7 +150,7 @@ def coverage_figure(cohorts):
              LogNorm(1, max(2, pooled.sessions.max())),
              LogNorm(1, max(2, pooled.units.max()))]
     probe_norm = SymLogNorm(linthresh=1, vmin=0, vmax=probes.all_depths.max())
-    cmap = plt.get_cmap("Blues")
+    cmaps = ("rainbow", "Blues", "Reds")
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 6.65))
     grid = fig.add_gridspec(5, 3, height_ratios=(1, 1, 0.065, 1, 0.065),
                            left=0.15, right=0.96, bottom=0.075, top=0.95, hspace=0.41, wspace=0.22)
@@ -160,14 +160,14 @@ def coverage_figure(cohorts):
             ax = fig.add_subplot(grid[row if row < 2 else 3, col])
             if row < 2:
                 table = tables["meso" if row == 0 else "bwm"]
-                hexmap(ax, table.index, table[metric], norms[col], cmap=cmap, size=REPORT_HEX_SIZE)
+                hexmap(ax, table.index, table[metric], norms[col], cmap=cmaps[col], size=REPORT_HEX_SIZE)
                 if row == 0:
                     ax.set_title(("Unique animals", "Unique sessions", "Total neurons")[col])
             else:
                 field = ("all_depths", "superficial", "deep")[col]
                 points = probes.sort_values(field)
                 ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norm,
-                           cmap=cmap, s=8, alpha=0.65, edgecolors="0.2", linewidths=0.2, zorder=4)
+                           cmap=cmaps[-1], s=4, alpha=0.65, edgecolors="0.2", linewidths=0.2, zorder=4)
                 ax.set_title(("All depths", f"Superficial (≤{MAX_DEPTH_PCT}%)",
                               f"Deep (>{MAX_DEPTH_PCT}%)")[col])
             outline(ax)
@@ -182,12 +182,12 @@ def coverage_figure(cohorts):
         norms, ("animals per bin", "sessions per bin", "units per bin"),
         ([1, *range(5, pooled.animals.max() + 1, 5)], LogLocator(), LogLocator()),
     )):
-        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=fig.add_subplot(grid[2, col]),
+        cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmaps[col]), cax=fig.add_subplot(grid[2, col]),
                             orientation="horizontal", ticks=ticks, format="%g", label=label)
         cbar.ax.xaxis.set_label_position("top")
         cbar.minorticks_off()
     probe_ticks = [tick for tick in (0, 1, 10, 100, 1000) if tick <= probe_norm.vmax]
-    cbar = fig.colorbar(ScalarMappable(norm=probe_norm, cmap=cmap), cax=fig.add_subplot(grid[4, :]),
+    cbar = fig.colorbar(ScalarMappable(norm=probe_norm, cmap=cmaps[-1]), cax=fig.add_subplot(grid[4, :]),
                         orientation="horizontal", ticks=probe_ticks, format="%g", label="units per probe")
     cbar.minorticks_off()
 
