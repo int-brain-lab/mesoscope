@@ -2,10 +2,11 @@
 import unittest
 
 import numpy as np
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 
 from pca_pilot import fit_basis, fold_scores, outer_folds, overlaps, ridge_predictions
 from pca_timecourses import epoch_intervals, trial_geometry
+from pca_whole_meso import all_predictions, full_session_basis, lagged_components
 
 
 class TestPcaPilot(unittest.TestCase):
@@ -41,6 +42,36 @@ class TestPcaPilot(unittest.TestCase):
             result = ridge_predictions(X, y, T, penalties)
             reference = [Ridge(alpha=a).fit(X, y).predict(T) for a in penalties]
             np.testing.assert_allclose(result, reference, atol=1e-10)
+
+    def test_whole_session_linear_kernel_matches_wide_readout(self):
+        rng = np.random.default_rng(5)
+        X = rng.normal(size=(36, 90))
+        train, test = np.arange(24), np.arange(24, 36)
+        K = X @ X.T
+        penalties = np.array([0.1, 1.0])
+        y = rng.normal(size=len(train))
+        np.testing.assert_allclose(
+            all_predictions(K, train, test, y, penalties, False),
+            [Ridge(alpha=a).fit(X[train], y).predict(X[test]) for a in penalties], atol=1e-8)
+        y = (y > 0).astype(int)
+        np.testing.assert_allclose(
+            all_predictions(K, train, test, y, penalties, True),
+            [LogisticRegression(C=c, class_weight="balanced", tol=1e-7).fit(X[train], y)
+             .decision_function(X[test]) for c in penalties], atol=1e-4)
+
+    def test_whole_session_basis_and_wheel_lag_prefix(self):
+        rng = np.random.default_rng(12)
+        epochs = rng.normal(size=(24, 13)).astype(np.float32)
+        task = rng.normal(size=(13, 12, 3)).astype(np.float32)
+        wheel = rng.normal(size=(13, 12, 6)).astype(np.float32)
+        task[0, 0, 0] = np.nan
+        units, _, _, basis, explained = full_session_basis(epochs, np.repeat(range(12), 2), task, wheel)
+        np.testing.assert_array_equal(units, np.arange(1, 13))
+        np.testing.assert_allclose(basis.T @ basis, np.eye(12), atol=1e-6)
+        np.testing.assert_allclose(explained[-1], 1, atol=1e-6)
+        features = wheel[units].transpose(1, 2, 0)
+        np.testing.assert_allclose(lagged_components(features, basis)[:, :15],
+                                   lagged_components(features, basis[:, :5]), atol=1e-6)
 
     def test_held_out_samples_leave_basis_and_selection_unchanged(self):
         rng = np.random.default_rng(8)

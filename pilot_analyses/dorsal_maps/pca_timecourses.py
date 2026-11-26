@@ -15,6 +15,8 @@ from maps_v2 import load_matched_modality
 
 CACHE = FEATURE_ROOT / "pca_pilot_v2"
 OUTPUT = OUT_V2 / "pca_pilot"
+WHOLE_MESO_CACHE = FEATURE_ROOT / "pca_whole_meso_v1"
+WHOLE_MESO_OUTPUT = OUT_V2 / "pca_whole_meso"
 SEED = 0
 BIN_SECONDS = 0.2
 
@@ -26,10 +28,12 @@ def spread(frame, n, by, rng):
                       for group in np.array_split(np.arange(len(order)), min(n, len(order)))])
 
 
-def cohort():
+def cohort(modalities=("meso", "bwm")):
     rng = np.random.default_rng(SEED)
     rows = []
     for modality, location in (("meso", "hex"), ("bwm", "pid")):
+        if modality not in modalities:
+            continue
         all_scores, _ = load_matched_modality(modality)
         pools = all_scores.groupby(["session", location]).agg(
             targets=("target", "nunique"), units=("n_neurons", "median")).reset_index()
@@ -45,9 +49,11 @@ def cohort():
                 rows.append(dict(modality=modality, session=session, location=str(getattr(item, location)),
                                  units=item.units))
     out = pd.DataFrame(rows)
-    shallow, _ = load_matched_modality(STREAMLINE_MODALITY)
-    complete = shallow.groupby("pid").target.nunique().eq(len(TARGETS))
-    out["shallow"] = out.modality.eq("bwm") & out.location.isin(complete.index[complete])
+    out["shallow"] = False
+    if "bwm" in modalities:
+        shallow, _ = load_matched_modality(STREAMLINE_MODALITY)
+        complete = shallow.groupby("pid").target.nunique().eq(len(TARGETS))
+        out["shallow"] = out.modality.eq("bwm") & out.location.isin(complete.index[complete])
     return out
 
 
@@ -144,9 +150,9 @@ def bwm_samples(one, pid, intervals):
             downloaded.unlink(missing_ok=True)
 
 
-def extract(one, modality, session, location, *, hexes=None):
+def extract(one, modality, session, location, *, hexes=None, cache=CACHE):
     unit_id = session if modality == "meso" else location
-    path = CACHE / modality / f"{unit_id}.npz"
+    path = cache / modality / f"{unit_id}.npz"
     if path.exists():
         return path
     with np.load(feature_dir(modality) / f"{unit_id}.npz") as z:
@@ -183,7 +189,10 @@ def extract(one, modality, session, location, *, hexes=None):
     if hexes is not None:
         bins = bin_neurons(xyz, size=REPORT_HEX_SIZE)
         indices = indices[np.isin(bins, hexes)]
-    save_cache(path, activity=X[indices][:, :n_epoch][:, epoch_rows].T,
+    epoch_activity = X[:, :n_epoch]
+    if hexes is not None:
+        epoch_activity = epoch_activity[indices]
+    save_cache(path, activity=epoch_activity[:, epoch_rows].T,
                owner=new_owner, epoch_support=support[:n_epoch][epoch_rows],
                analysis_support=support[n_epoch:].reshape(analysis.shape)[trial_ids],
                trial_ids=trial_ids, report_trials=report_trials, unit_indices=indices)
@@ -193,11 +202,12 @@ def extract(one, modality, session, location, *, hexes=None):
 def extract_job(job):
     from one.api import ONE
 
-    modality, session, selected = job
+    modality, session, selected, whole_meso = job
     try:
         one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True)
         path = extract(one, modality, session, selected[0],
-                       hexes=np.array(selected, dtype=int) if modality == "meso" else None)
+                       hexes=np.array(selected, dtype=int) if modality == "meso" and not whole_meso else None,
+                       cache=WHOLE_MESO_CACHE if whole_meso else CACHE)
         print(modality, session, path.name, flush=True)
     except Exception as exc:
         print(modality, session, repr(exc), flush=True)
@@ -207,18 +217,20 @@ def extract_job(job):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--modality", choices=("meso", "bwm"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--modality", choices=("meso", "bwm"))
+    mode.add_argument("--whole-meso", action="store_true", help="Cache all neurons for each mesoscope pilot session.")
     parser.add_argument("--jobs", type=int, default=1, help="Independent recording extractions to run at once.")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    selected = cohort()
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    if not args.modality:
+    selected = cohort(("meso",) if args.whole_meso else ("meso", "bwm"))
+    if not args.modality and not args.whole_meso:
+        OUTPUT.mkdir(parents=True, exist_ok=True)
         selected.to_csv(OUTPUT / "cohort.csv", index=False)
     if args.modality:
         selected = selected.loc[selected.modality.eq(args.modality)]
-    jobs = [(m, session, rows.location.tolist())
+    jobs = [(m, session, rows.location.tolist(), args.whole_meso)
             for (m, session), rows in selected.groupby(["modality", "session"], sort=False)]
     if args.jobs == 1:
         failures = [error for error in map(extract_job, jobs) if error]

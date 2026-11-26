@@ -119,6 +119,15 @@ trial and shared temporal support excluded. The paired all-neuron decoder uses
 the same training scaler and folds. The figure, session-weighted summary,
 per-location scores, trial coverage, and fold settings are written to
 `output/v7_matched/pca_pilot/`.
+
+For the whole-session mesoscope variant, run
+`python pca_timecourses.py --whole-meso --jobs 4` followed by
+`python pca_whole_meso.py`. It pools valid isocortex neurons across each of
+the same eight mesoscope sessions and fits one unwhitened PCA basis over all
+vetted trial epochs. The paired all-neuron analysis uses the same centering and
+scaling. Component count and decoder penalties are tuned on training trials.
+The PCA basis includes neural activity from the decoder test trials. Results
+are written separately to `output/v7_matched/pca_whole_meso/`.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
 Spatial observations require 10 valid neurons per target and 50 eligible trials.
 Use `python maps_v2.py --cmap NAME` to change the shared map palette
