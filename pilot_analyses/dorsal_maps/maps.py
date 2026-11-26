@@ -80,27 +80,36 @@ def style_map(ax, row, col, nrows, xlim=XLIM):
 
 def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, intro, xlim=XLIM,
              rows=MODS, row_names=ROW_NAME, size=HEX_SIZE, out_dir=None, cmap=CMAP,
-             cbar_ticks=None, cbar_format=None):
+             cbar_ticks=None, cbar_format=None, first_row_norms=None, figure_number=None):
     """per_mod[row][c] = (keys, values) or (keys, values, alpha) for row
     (modality or session) and column c, or a dict(x=, y=, v=) of points (mm)
-    drawn as small circles instead of hexagons, with optional alpha."""
+    drawn as small circles instead of hexagons, with optional alpha.
+    If supplied, first_row_norms gives the first row its own colorbars."""
     from matplotlib.cm import ScalarMappable
     ncol, nrow = len(titles), len(rows)
     w = NATURE_DOUBLE_COL_IN if ncol > 2 else NATURE_DOUBLE_COL_IN * 0.6
     aspect = (YLIM[1] - YLIM[0]) / (xlim[1] - xlim[0])
-    fig, axs = plt.subplots(nrow, ncol, figsize=(w, w / ncol * nrow * aspect + 0.6), squeeze=False)
+    height = w / ncol * nrow * aspect + 0.6
+    if first_row_norms is None:
+        fig, axs = plt.subplots(nrow, ncol, figsize=(w, height), squeeze=False)
+    else:
+        fig = plt.figure(figsize=(w, height + 0.6))
+        grid = fig.add_gridspec(nrow + 3, ncol, height_ratios=[1, 0.05, 0.2, *([1] * (nrow - 1)), 0.05],
+                               left=0.15, right=0.96, top=0.92, bottom=0.08, wspace=0.42, hspace=0.29)
+        axs = np.array([[fig.add_subplot(grid[i, c]) for c in range(ncol)]
+                        for i in [0, *range(3, nrow + 2)]])
     for c in range(ncol):
         for r, m in enumerate(rows):
             ax = axs[r, c]
+            norm = first_row_norms[c] if r == 0 and first_row_norms is not None else norms[c]
             outline(ax)
             if isinstance(per_mod[m][c], dict):
                 p = per_mod[m][c]
-                ax.scatter(p["x"], p["y"], c=p["v"], cmap=cmap, norm=norms[c], s=5, lw=0.2,
+                ax.scatter(p["x"], p["y"], c=p["v"], cmap=cmap, norm=norm, s=5, lw=0.2,
                            edgecolors="0.5", alpha=p.get("alpha"), zorder=4)
             else:
                 keys, vals, *alpha = per_mod[m][c]
-                hexmap(ax, keys, vals, norms[c], cmap=cmap, size=size, alpha=alpha[0] if alpha else None)
-            pc = ScalarMappable(norm=norms[c], cmap=cmap)
+                hexmap(ax, keys, vals, norm, cmap=cmap, size=size, alpha=alpha[0] if alpha else None)
             style_map(ax, r, c, nrow, xlim)
             if r == 0:
                 ax.set_title(titles[c])
@@ -111,17 +120,27 @@ def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, int
                 axw = fig.get_size_inches()[0] * ax.get_position().width
                 ax.text(-0.9 / axw, 0.5, row_names[m], transform=ax.transAxes, rotation=90,
                         va="center", ha="center", fontsize=7)
-        cb = fig.colorbar(pc, ax=axs[:, c], orientation="horizontal", fraction=0.04, pad=0.09,
-                          aspect=15, format=cbar_format)
-        cb.set_label(cbar_labels[c], fontsize=6)
-        cb.ax.tick_params(labelsize=5)
-        if cbar_ticks is not None:
-            cb.set_ticks(cbar_ticks[c])
-        elif not isinstance(norms[c], LogNorm):
-            cb.locator = plt.MaxNLocator(3)
-            cb.update_ticks()
-    save_with_caption(fig, (out_dir or OUT) / out_stem, captions, label=label, intro=intro)
+        if first_row_norms is None:
+            bars = [(norms[c], dict(ax=axs[:, c], fraction=0.04, pad=0.09, aspect=15))]
+        else:
+            bars = [(first_row_norms[c], dict(cax=fig.add_subplot(grid[1, c]))),
+                    (norms[c], dict(cax=fig.add_subplot(grid[-1, c])))]
+        for norm, kwargs in bars:
+            cb = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), orientation="horizontal",
+                              format=cbar_format, **kwargs)
+            cb.set_label(cbar_labels[c], fontsize=6)
+            cb.ax.tick_params(labelsize=5)
+            if first_row_norms is not None:
+                cb.set_ticks(np.linspace(norm.vmin, norm.vmax, 3))
+            elif cbar_ticks is not None:
+                cb.set_ticks(cbar_ticks[c])
+            elif not isinstance(norm, LogNorm):
+                cb.locator = plt.MaxNLocator(3)
+                cb.update_ticks()
+    result = save_with_caption(fig, (out_dir or OUT) / out_stem, captions, label=label, intro=intro,
+                               figure_number=figure_number)
     plt.close(fig)
+    return result
 
 
 def joint_norm(arrays, log=False, lo=None, pct=(1, 99)):

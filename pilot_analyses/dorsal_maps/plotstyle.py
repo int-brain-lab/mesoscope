@@ -141,7 +141,7 @@ def panel_label(ax, letter, x=-0.12, y=1.05, fontsize=8):
 
 
 def save_with_caption(fig, out_stem: Path, panel_captions: list[str],
-                       label: str, intro: str = '', *, compile_pdf=True):
+                       label: str, intro: str = '', *, compile_pdf=True, figure_number=None):
     """
     Produce the final deliverable for one figure:
       - `<out_stem>_panels.pdf`: the raw matplotlib panels (no caption)
@@ -167,6 +167,7 @@ def save_with_caption(fig, out_stem: Path, panel_captions: list[str],
     letters = [chr(ord('a') + i) for i in range(len(panel_captions))]
     body = ' '.join(f'\\textbf{{{L}}} {c}' for L, c in zip(letters, panel_captions))
     caption = (intro + ' ' + body).strip() if intro else body
+    counter = '' if figure_number is None else f"\\setcounter{{figure}}{{{figure_number - 1}}}\n"
 
     tex = (
         "\\documentclass[border=4pt]{standalone}\n"
@@ -179,6 +180,7 @@ def save_with_caption(fig, out_stem: Path, panel_captions: list[str],
         "\\captionsetup{font={sf,footnotesize},labelfont={sf,bf,footnotesize},"
         "justification=justified,singlelinecheck=false}\n"
         "\\begin{document}\n"
+        f"{counter}"
         f"\\begin{{minipage}}{{{fig_width_in:.2f}in}}\n"
         "\\centering\n"
         "\\begin{figure}[htbp]\n"
