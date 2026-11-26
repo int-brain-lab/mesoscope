@@ -102,6 +102,23 @@ absolute d-prime for binary targets or absolute Pearson correlation for wheel
 targets. The scoring folds all use the same selected units.
 Figure 3 shows single-neuron tuning and wheel correlations, with valid-test
 denominators. All maps use 0.5 mm mesoscope hexagons and BWM insertion dots.
+
+## Trial time-course PCA pilot
+
+Run `python pca_timecourses.py --jobs 4` with ONE configured for the internal
+Alyx server and the `brainwidemap` package importable in `iblenv`. For a
+local clone of `paper-brain-wide-map`, add its root to `PYTHONPATH`.
+Then run `python pca_pilot.py`. Both stages can run separately by modality
+using `--modality meso` or `--modality bwm`.
+
+The pilot caches 200 ms neural samples from the trial epoch separately from the
+report data. It excludes trials with out-of-order task events or events outside
+their recorded interval and keeps the report's fold assignments for the
+retained trials. Each PCA fit uses training samples only, with equal weight per
+trial and shared temporal support excluded. The paired all-neuron decoder uses
+the same training scaler and folds. The figure, session-weighted summary,
+per-location scores, trial coverage, and fold settings are written to
+`output/v7_matched/pca_pilot/`.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
 Spatial observations require 10 valid neurons per target and 50 eligible trials.
 Use `python maps_v2.py --cmap NAME` to change the shared map palette

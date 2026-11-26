@@ -72,11 +72,12 @@ def frame_times_for(one, eid, fov, n_timepoints):
     return t.astype(np.float64)
 
 
-def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None):
+def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None, *, timing=False):
     """Features for the isocortex neurons of one FOV, in ROI chunks.
     transform: optional function applied to the whole (T, n_rois) signal of the
     FOV before feature extraction (e.g. a compression round trip).
-    Returns (X (n, T, 9) float32, xyz (n, 3) um, region ids (n,), signal name)."""
+    Returns (X (n, *iv.shape[:-1]) float32, xyz (n, 3) um, region ids (n,), signal name).
+    With timing=True, also returns the frame times and retained ROI plane offsets."""
     load = lambda d: one.load_dataset(eid, d, collection=fov)  # noqa: E731
     region_key = next((f"mpciROIs.{k}.npy" for k in _REGION_KEYS if f"mpciROIs.{k}.npy" in names), None)
     if region_key is None or xyz_key not in names:
@@ -108,7 +109,8 @@ def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None):
         chunk = np.ascontiguousarray(sig[:, idx].T, dtype=np.float32)
         X[i0:i0 + ROI_CHUNK] = interp_window_means(chunk, frame_times, offsets[idx], iv)
     del sig
-    return X, xyz[keep], region_ids[keep], sig_name
+    result = (X, xyz[keep], region_ids[keep], sig_name)
+    return (*result, (frame_times, np.unique(offsets[keep]))) if timing else result
 
 
 def extract(eid):
