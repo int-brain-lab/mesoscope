@@ -2,7 +2,7 @@
 """All-neuron decoding and shared decoder settings for the dorsal report.
 
 Use decode_v2.py for mesoscope hexagons, decode_probe.py for BWM insertions,
-and decode_top10.py for fold-specific best-ten scores.
+and decode_top10.py for full-session best-ten scores.
 """
 import sys
 import warnings

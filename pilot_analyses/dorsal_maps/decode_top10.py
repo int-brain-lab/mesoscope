@@ -1,79 +1,80 @@
-"""Decode the ten most selective units per mesoscope bin or BWM insertion.
+"""Decode the ten units with strongest full-session selectivity per location.
 
 Usage: python decode_top10.py [meso bwm bwm_pial50pct]
-Uses the same candidate pools, trial QC and outer folds as the v7 decoding maps.
+Rank by absolute d-prime for binary targets and absolute Pearson correlation
+for wheel targets. The selected neurons are fixed across all scoring folds.
 """
 import argparse
 
 import numpy as np
 import pandas as pd
-import torch
 
 from common import MIN_NEURONS, bin_neurons, feature_dir
 from decode_probe import XYZ, probe_output
-from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_SIZE,
-                       WHEEL, apply_coverage, excluded_sessions, ridge, valid_pools)
-from gpu_decode import DEVICE, decode_binary, outer_train, outer_train_wheel
+from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_SIZE, TARGETS,
+                       apply_coverage, decode_sets, excluded_sessions, valid_pools)
 from make_bwm_depth import STREAMLINE_MODALITY
-from selection import auc_selectivity, corr_selectivity, top_sets
 from sessions import load_session
 
 
 MODALITIES = ("meso", STREAMLINE_MODALITY, "bwm")
+RANKING = "dprime_abs_corr"
 
 
-def top10_output(modality, *, legacy=False):
-    suffix = "" if legacy else "_auc"
-    return OUT_V2 / f"decoding_{modality}_top10{suffix}.pqt"
+def top10_output(modality):
+    return OUT_V2 / f"decoding_{modality}_top10_{RANKING}_auc.pqt"
 
 
-def selected_scores(s, pools, *, wheel=True, centroids_only=False):
-    """Rank units inside each outer fold and return scores or fold-averaged coordinates."""
-    y_binary = (s["stim_left"], (s["choice"] == 1).astype(int), s["reward"])
-    scores = {}
-    shape = (len(pools), 3) if centroids_only else len(pools)
-    for i, (name, y) in enumerate(zip(BINARY, y_binary)):
-        scores[name] = np.full(shape, np.nan)
-        if np.bincount(y, minlength=2).min() < 5:
-            continue
-        x = torch.as_tensor(s["X_task"][:, :, i].T, device=DEVICE, dtype=torch.float64)
-        train = torch.as_tensor(outer_train(y), device=DEVICE)
-        rank = auc_selectivity(x, y, train).cpu().numpy()
-        candidates = valid_pools(s, pools, name)
-        valid = [j for j, pool in enumerate(candidates)
-                 if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
-        if valid:
-            selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
-            if centroids_only:
-                scores[name][valid] = s["xyz"][np.stack(selected)].mean(axis=(1, 2))
-            else:
-                scores[name][valid] = decode_binary(x, selected, y, roc_auc=True)
+def abs_dprime(features, high):
+    """Absolute class-mean separation divided by the RMS within-class SD."""
+    if min(high.sum(), (~high).sum()) < 5:
+        return np.full(len(features), np.nan)
+    low, high = features[:, ~high], features[:, high]
+    diff = np.abs(high.mean(axis=1, dtype=np.float64) - low.mean(axis=1, dtype=np.float64))
+    sd = np.sqrt((high.var(axis=1, ddof=1, dtype=np.float64) + low.var(axis=1, ddof=1, dtype=np.float64)) / 2)
+    # Zero within both classes is perfect separation if their means differ.
+    return np.divide(diff, sd, out=np.where(diff > 0, np.inf, 0.0), where=sd > 0)
 
-    if not wheel:
-        return scores
-    f = s["X_wheel"].transpose(1, 2, 0)
-    y = s["wheel_y"]
-    nt, nb, n = f.shape
-    x = torch.as_tensor(f.reshape(nt * nb, n), device=DEVICE, dtype=torch.float64)
-    yw = torch.as_tensor(y.reshape(-1), device=DEVICE, dtype=torch.float64)
-    train = torch.as_tensor(outer_train_wheel(nt, nb), device=DEVICE)
-    rank = corr_selectivity(x, yw, train, absolute=False).cpu().numpy()
-    candidates = valid_pools(s, pools, "wheel")
-    valid = [j for j, pool in enumerate(candidates)
-             if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
-    selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
-    for target, mode in (("wheel", "speed"), ("wheel_trial", "residual")):
-        scores[target] = np.full(shape, np.nan)
-        if selected:
-            if centroids_only:
-                scores[target][valid] = s["xyz"][np.stack(selected)].mean(axis=(1, 2))
-            else:
-                scores[target][valid] = ridge.decode(f, selected, y, target=mode, **WHEEL)
-    return scores
+
+def abs_correlation(features, target):
+    """Absolute Pearson r over pooled trial-bin pairs."""
+    centered = features.astype(np.float64)
+    centered -= centered.mean(axis=1, keepdims=True)
+    target = target.astype(np.float64) - target.mean(dtype=np.float64)
+    den = np.sqrt(np.einsum("ij,ij->i", centered, centered)) * np.linalg.norm(target)
+    return np.divide(np.abs(centered @ target), den, out=np.full(len(features), np.nan), where=den > 0)
+
+
+def ranked_sets(features, labels, pools, measure):
+    indices = np.unique(np.concatenate(pools))
+    ranks = measure(features[indices], labels)
+    selected = {}
+    for i, pool in enumerate(pools):
+        values = ranks[np.searchsorted(indices, pool)]
+        valid = ~np.isnan(values)
+        if valid.sum() >= MIN_NEURONS:
+            order = np.argsort(-values[valid], kind="stable")[:MIN_NEURONS]
+            selected[i] = pool[valid][order]
+    return selected
+
+
+def selected_units(s, candidates):
+    labels = (s["stim_left"], s["choice"] == 1, s["reward"])
+    selected = {t: ranked_sets(s["X_task"][:, :, i], np.asarray(y, dtype=bool), candidates[t], abs_dprime)
+                for i, (t, y) in enumerate(zip(BINARY, labels))}
+    speed = s["wheel_y"]
+    activity = s["X_wheel"]
+    selected["wheel"] = ranked_sets(activity.reshape(len(activity), -1), speed.ravel(),
+                                   candidates["wheel"], abs_correlation)
+    residual_speed = speed - speed.mean(axis=0)
+    residual_activity = activity - activity.mean(axis=1, keepdims=True)
+    selected["wheel_trial"] = ranked_sets(residual_activity.reshape(len(activity), -1), residual_speed.ravel(),
+                                         candidates["wheel_trial"], abs_correlation)
+    return selected
 
 
 def centroid_output(modality):
-    return OUT_V2 / f"probe_decoder_centroids_{modality}.pqt"
+    return OUT_V2 / f"probe_decoder_centroids_{modality}_{RANKING}.pqt"
 
 
 def decoder_centroids(modality):
@@ -84,14 +85,13 @@ def decoder_centroids(modality):
     for pid, scores in all_scores.groupby("pid"):
         s = load_session([feature_dir(modality) / f"{pid}.npz"])
         pools = [np.arange(len(s["xyz"]))]
-        top = selected_scores(s, pools, centroids_only=True)
         for target, n in scores[["target", "n_neurons"]].itertuples(index=False, name=None):
             units, = valid_pools(s, pools, target)
             if len(units) != n:
                 raise ValueError(f"Cached decoder unit count differs for {pid}, {target}.")
-            rows.append(dict(pid=pid, target=target, **dict(zip(XYZ, s["xyz"][units].mean(axis=0))),
-                             **dict(zip(("top_x", "top_y", "top_z"), top[target][0]))))
-    centroids = pd.DataFrame(rows)
+            rows.append(dict(pid=pid, target=target, **dict(zip(XYZ, s["xyz"][units].mean(axis=0)))))
+    centroids = pd.DataFrame(rows).merge(top_scores[["pid", "target", "top_x", "top_y", "top_z"]],
+                                         on=["pid", "target"], how="left", validate="one_to_one")
     mapped = top_scores.loc[np.isfinite(top_scores.top10), ["pid", "target"]].merge(
         centroids, on=["pid", "target"], how="left", validate="one_to_one")
     if not np.isfinite(mapped[["top_x", "top_y", "top_z"]]).all().all():
@@ -100,14 +100,20 @@ def decoder_centroids(modality):
     print(f"{modality}: {len(centroids)} probe-target centroids", flush=True)
 
 
-def run(modality, *, wheel=True):
+def run(modality):
     exclude = excluded_sessions() if modality == "meso" else set()
-    probes = None if modality == "meso" else pd.read_parquet(probe_output(modality, legacy=not wheel))
+    probes = None if modality == "meso" else pd.read_parquet(probe_output(modality))
     if probes is not None:
         probes = probes.drop_duplicates("pid").set_index("pid")
     rows = []
+    checkpoints = OUT_V2 / f"top10_{RANKING}_{modality}"
+    checkpoints.mkdir(parents=True, exist_ok=True)
     for path in sorted(feature_dir(modality).glob("*.npz")):
         if path.stem in exclude or (probes is not None and path.stem not in probes.index):
+            continue
+        checkpoint = checkpoints / f"{path.stem}.pqt"
+        if checkpoint.exists():
+            rows.extend(pd.read_parquet(checkpoint).to_dict("records"))
             continue
         s = apply_coverage(path.stem, load_session([path]), modality)
         if len(s["choice"]) < MIN_TRIALS:
@@ -126,17 +132,30 @@ def run(modality, *, wheel=True):
             loc = [dict(pid=path.stem, session=p.session)]
         if not pools:
             continue
-        scores = selected_scores(s, pools, wheel=wheel)
-        rows.extend(dict(**place, n_neurons=len(pool), n_trials=len(s["choice"]), target=t, top10=v)
-                    for t, vals in scores.items()
-                    for place, pool, v in zip(loc, valid_pools(s, pools, t), vals))
+        candidates = {t: valid_pools(s, pools, t) for t in TARGETS}
+        selected = selected_units(s, candidates)
+        scores = decode_sets(s, {t: list(sets.values()) for t, sets in selected.items()})
+        session_rows = []
+        for target, sets in selected.items():
+            for (i, indices), score in zip(sets.items(), scores[target]):
+                row = dict(**loc[i], n_neurons=len(candidates[target][i]), n_trials=len(s["choice"]),
+                           target=target, top10=score)
+                if probes is not None:
+                    row.update(zip(("top_x", "top_y", "top_z"), s["xyz"][indices].mean(axis=0)))
+                session_rows.append(row)
+        if session_rows:
+            tmp = checkpoint.with_suffix(".tmp")
+            pd.DataFrame(session_rows).to_parquet(tmp, index=False)
+            tmp.replace(checkpoint)
+            rows.extend(session_rows)
         print(modality, path.stem, len(pools), flush=True)
     if not rows:
         raise ValueError(f"No eligible cached features for {modality}")
     result = pd.DataFrame(rows)
     OUT_V2.mkdir(exist_ok=True)
-    if wheel:
-        result.to_parquet(top10_output(modality), index=False)
+    tmp = top10_output(modality).with_suffix(".tmp")
+    result.to_parquet(tmp, index=False)
+    tmp.replace(top10_output(modality))
     return result
 
 

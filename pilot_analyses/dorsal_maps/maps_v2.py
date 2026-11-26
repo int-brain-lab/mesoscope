@@ -26,6 +26,12 @@ ROW_NAME = {"meso": "Mesoscope", "bwm": "BWM all depths", STREAMLINE_MODALITY: f
 TITLE = {"stim": "Stimulus side", "choice": "Choice", "feedback": "Feedback",
          "wheel": "Wheel speed", "wheel_trial": "Wheel speed,\ntrial-specific"}
 CHANCE = {t: 0.5 if t in VARIABLES else 0 for t in TARGETS}
+TOP10_CAPTION = (
+    "The ten units with the largest absolute $d'$ for binary targets or absolute Pearson $r$ for wheel targets, "
+    "ranked over the full session. "
+    "For trial-specific wheel speed, the mean time course is removed from speed and activity before ranking. "
+    "Held-out trials also contribute to unit selection, so these scores can be optimistic."
+)
 REGIONAL_SCALE_CAPTION = (
     "For each target, separate mesoscope and BWM limits are set at the 1st and 99th percentiles, "
     "rounded to two decimals. The BWM limits pool both depth rows. Values beyond the limits use the end colors."
@@ -284,7 +290,9 @@ def summary_figure(full, top):
     summary.to_csv(OUT_V2 / "summary_v2.csv", index=False)
     headline_table(summary)
     save_with_caption(fig, OUT_V2 / "v2_summary", [TITLE[t].replace("\n", " ") + "." for t in TARGETS],
-                      "v2_summary", intro="Means across matched observations from the main decoding maps.")
+                      "v2_summary", intro="Means across matched observations from the main decoding maps. "
+                      "Top-10 neurons were selected over the full session by absolute $d'$ for binary targets "
+                      "and absolute Pearson $r$ for wheel targets.")
     plt.close(fig)
 
 
@@ -302,7 +310,7 @@ def headline_table(summary):
     (OUT_V2 / "headline.tex").write_text("\n".join(lines) + "\n")
 
 
-def main(cmap=REPORT_CMAP, *, regional_contrast=False):
+def main(cmap=REPORT_CMAP, *, regional_contrast=False, decoding_only=False):
     full, top = load_matched_decoding()
     titles = [TITLE[t] for t in TARGETS]
     captions = [t.replace("\n", " ") + "." for t in titles]
@@ -314,13 +322,16 @@ def main(cmap=REPORT_CMAP, *, regional_contrast=False):
         decoding_maps[score] = map_panels(located, score)
     scales = regional_scales(*decoding_maps.values()) if regional_contrast else None
     for number, score, label in ((1, "all", "All eligible neurons"),
-                                 (2, "top10", "Ten neurons ranked inside each outer training fold")):
-        placement = " Top-10 centroids average the selected units across outer folds." if score == "top10" else ""
+                                 (2, "top10", TOP10_CAPTION.removesuffix("."))):
         scale = "" if regional_contrast else " Color scales start at chance and are shared across rows for each target."
         plot_maps(decoding_maps[score], titles, units, CHANCE, f"v2_decoding_{score}", captions,
                   f"{label}. {geometry()} Both decoding maps use identical observations per target, "
-                  f"with at least {MIN_NEURONS} valid neurons and {MIN_TRIALS} trials.{scale}{placement}", cmap,
+                  f"with at least {MIN_NEURONS} valid neurons and {MIN_TRIALS} trials.{scale}", cmap,
                   figure_number=number if regional_contrast else None, scales=scales)
+    if decoding_only:
+        if not regional_contrast:
+            summary_figure(full, top)
+        return
     cohorts = load_tuning()
     tuning = tuning_observations(cohorts)
     if not regional_contrast:
@@ -347,9 +358,12 @@ if __name__ == "__main__":
     parser.add_argument("--cmap", default=REPORT_CMAP)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--coverage-only", action="store_true", help="Rebuild only the coverage figure.")
-    mode.add_argument("--regional-contrast", action="store_true", help="Save standalone variants of Figures 1–3.")
+    mode.add_argument("--decoding-only", action="store_true", help="Rebuild only the decoding maps and their summary.")
+    parser.add_argument("--regional-contrast", action="store_true", help="Save standalone maps with local color scales.")
     args = parser.parse_args()
     if args.coverage_only:
+        if args.regional_contrast:
+            parser.error("--regional-contrast applies to the main maps")
         coverage_figure(load_tuning())
     else:
-        main(args.cmap, regional_contrast=args.regional_contrast)
+        main(args.cmap, regional_contrast=args.regional_contrast, decoding_only=args.decoding_only)

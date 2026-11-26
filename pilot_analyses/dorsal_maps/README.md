@@ -97,6 +97,9 @@ against the original cache before changing the report. The rebuild requires
 Tectonic on `PATH`.
 
 Figures 1 and 2 show all-neuron and top-10 decoding on matched observations.
+For Figure 2, each target uses ten units ranked over the full session by
+absolute d-prime for binary targets or absolute Pearson correlation for wheel
+targets. The scoring folds all use the same selected units.
 Figure 3 shows single-neuron tuning and wheel correlations, with valid-test
 denominators. All maps use 0.5 mm mesoscope hexagons and BWM insertion dots.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
