@@ -27,8 +27,8 @@ TITLE = {"stim": "Stimulus side", "choice": "Choice", "feedback": "Feedback",
          "wheel": "Wheel speed", "wheel_trial": "Wheel speed,\ntrial-specific"}
 CHANCE = {t: 0.5 if t in VARIABLES else 0 for t in TARGETS}
 REGIONAL_SCALE_CAPTION = (
-    "For each target, the mesoscope and BWM color scales span the 1st to 99th percentiles of their displayed "
-    "values. The two BWM rows share limits estimated from both rows. Values beyond the limits use the end colors."
+    "For each target, separate mesoscope and BWM limits are set at the 1st and 99th percentiles, "
+    "rounded to two decimals. The BWM limits pool both depth rows. Values beyond the limits use the end colors."
 )
 
 
@@ -41,9 +41,9 @@ def score_norm(arrays, chance):
 
 def regional_norm(arrays):
     values = np.concatenate(arrays)
-    lo, hi = np.percentile(values, [1, 99])
+    lo, hi = np.round(np.percentile(values, [1, 99]), 2) + 0.0
     if lo == hi:
-        lo, hi = lo - 0.005, hi + 0.005
+        lo, hi = (lo - 0.01, hi) if hi >= 1 else (lo, hi + 0.01)
     return Normalize(lo, hi, clip=True)
 
 
@@ -90,11 +90,11 @@ def geometry():
             "BWM dots mark centroids of the neurons used in each panel. Hemispheres are folded onto the right.")
 
 
-def plot_maps(scores, targets, value, titles, units, chance, stem, captions, intro, cmap, *, figure_number=None):
+def map_panels(scores, value):
     per = {}
     for m, df in scores.items():
         panels = []
-        for t in targets:
+        for t in TARGETS:
             marks = df.loc[df.target.eq(t) & np.isfinite(df[value])]
             if m == "meso":
                 g = marks.assign(mouse=marks.session.map(SUBJ)).groupby("hex").agg(
@@ -104,20 +104,30 @@ def plot_maps(scores, targets, value, titles, units, chance, stem, captions, int
                 marks = marks.sort_values(value)
                 panels.append(dict(x=marks.x.abs(), y=marks.y, v=marks[value], alpha=0.8))
         per[m] = panels
-    meso_values = [v[1] for v in per["meso"]]
-    bwm_values = [[per[m][i]["v"] for m in ROWS[1:]] for i in range(len(targets))]
-    first_row_norms = None
-    if figure_number is None:
-        norms = [score_norm([meso, *bwm], chance[t]) for t, meso, bwm in zip(targets, meso_values, bwm_values)]
+    return per
+
+
+def regional_scales(*maps):
+    meso = [regional_norm([panels["meso"][i][1] for panels in maps]) for i in range(len(TARGETS))]
+    bwm = [regional_norm([panels[m][i]["v"] for panels in maps for m in ROWS[1:]]) for i in range(len(TARGETS))]
+    return meso, bwm
+
+
+def plot_maps(per, titles, units, chance, stem, captions, intro, cmap, *, figure_number=None, scales=None):
+    if scales is None:
+        first_row_norms = None
+        norms = [score_norm([per["meso"][i][1], *(per[m][i]["v"] for m in ROWS[1:])], chance[t])
+                 for i, t in enumerate(TARGETS)]
     else:
-        first_row_norms = [regional_norm([values]) for values in meso_values]
-        norms = [regional_norm(arrays) for arrays in bwm_values]
+        first_row_norms, norms = scales
         stem = f"fig{figure_number}_{stem.removeprefix('v2_')}_regional_contrast"
         intro = f"{intro} {REGIONAL_SCALE_CAPTION}"
+        if figure_number in (1, 2):
+            intro += " The limits pool the displayed values from Figures 1 and 2."
     _, _, pdf = map_grid(per, titles, units, norms, stem, captions, stem, intro=intro, rows=ROWS, row_names=ROW_NAME,
                          size=REPORT_HEX_SIZE, out_dir=OUT_V2, cmap=plt.get_cmap(cmap),
                          cbar_ticks=[np.linspace(n.vmin, n.vmax, 3) for n in norms],
-                         cbar_format="%.3f" if figure_number is not None else "%.2f",
+                         cbar_format="%.2f",
                          first_row_norms=first_row_norms, figure_number=figure_number)
     if figure_number is not None:
         if pdf is None:
@@ -297,28 +307,34 @@ def main(cmap=REPORT_CMAP, *, regional_contrast=False):
     titles = [TITLE[t] for t in TARGETS]
     captions = [t.replace("\n", " ") + "." for t in titles]
     units = ["ROC-AUC"] * 3 + ["$R^2$"] * 2
-    for number, table, score, label in ((1, full, "all", "All eligible neurons"),
-                                        (2, top, "top10", "Ten neurons ranked inside each outer training fold")):
+    decoding_maps = {}
+    for table, score in ((full, "all"), (top, "top10")):
         located = {m: frame if m == "meso" else locate_decoding(frame, m, top=score == "top10")
                    for m, frame in table.items()}
+        decoding_maps[score] = map_panels(located, score)
+    scales = regional_scales(*decoding_maps.values()) if regional_contrast else None
+    for number, score, label in ((1, "all", "All eligible neurons"),
+                                 (2, "top10", "Ten neurons ranked inside each outer training fold")):
         placement = " Top-10 centroids average the selected units across outer folds." if score == "top10" else ""
         scale = "" if regional_contrast else " Color scales start at chance and are shared across rows for each target."
-        plot_maps(located, TARGETS, score, titles, units, CHANCE, f"v2_decoding_{score}", captions,
+        plot_maps(decoding_maps[score], titles, units, CHANCE, f"v2_decoding_{score}", captions,
                   f"{label}. {geometry()} Both decoding maps use identical observations per target, "
                   f"with at least {MIN_NEURONS} valid neurons and {MIN_TRIALS} trials.{scale}{placement}", cmap,
-                  figure_number=number if regional_contrast else None)
+                  figure_number=number if regional_contrast else None, scales=scales)
     cohorts = load_tuning()
     tuning = tuning_observations(cohorts)
     if not regional_contrast:
         pd.concat([v.assign(modality=k) for k, v in tuning.items()]).to_csv(
             OUT_V2 / "tuning_map_observations.csv", index=False)
-    plot_maps(tuning, TARGETS, "fraction", titles, ["fraction significant"] * 5, dict.fromkeys(TARGETS, 0),
+    tuning_maps = map_panels(tuning, "fraction")
+    plot_maps(tuning_maps, titles, ["fraction significant"] * 5, dict.fromkeys(TARGETS, 0),
               "v2_tuning", captions,
               f"{geometry()} Each observation needs at least {MIN_NEURONS} valid tests. Mesoscope fractions "
               "are averaged equally across sessions. Task tests use within-block permutation tests ($p<0.05$). "
               "Wheel tests use two-sided 95\\,\\% Pearson intervals from 3,000 resamples of contiguous "
               "10-trial blocks. Trial-specific tuning first removes the mean profile of each signal.", cmap,
-              figure_number=3 if regional_contrast else None)
+              figure_number=3 if regional_contrast else None,
+              scales=regional_scales(tuning_maps) if regional_contrast else None)
     if regional_contrast:
         return
     coverage_figure(cohorts)

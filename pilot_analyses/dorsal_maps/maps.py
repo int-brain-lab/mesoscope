@@ -131,7 +131,7 @@ def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, int
             cb.set_label(cbar_labels[c], fontsize=6)
             cb.ax.tick_params(labelsize=5)
             if first_row_norms is not None:
-                cb.set_ticks(np.linspace(norm.vmin, norm.vmax, 3))
+                cb.set_ticks([norm.vmin, norm.vmax])
             elif cbar_ticks is not None:
                 cb.set_ticks(cbar_ticks[c])
             elif not isinstance(norm, LogNorm):
