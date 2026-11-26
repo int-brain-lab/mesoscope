@@ -75,6 +75,11 @@ def trial_geometry(trials):
     return (start <= stim) & (stim <= move) & (move <= feedback) & (feedback <= stop)
 
 
+def covered_trial_ids(session, modality, choices):
+    """Indices in the report feature arrays after imaging trial-coverage QC."""
+    return apply_coverage(session, {"ids": np.arange(len(choices)), "choice": choices}, modality)["ids"]
+
+
 def save_cache(path, **arrays):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -190,9 +195,10 @@ def extract(one, modality, session, location, *, hexes=None, cache=CACHE):
     collection = str(original["task_collection"]) if modality == "meso" else "alf"
     trials = one.load_object(session, "trials", collection=collection)
     mask = trial_mask(trials)
-    for key, value in trial_labels(trials, mask).items():
+    labels = trial_labels(trials, mask)
+    for key, value in labels.items():
         np.testing.assert_array_equal(original[key], value, err_msg=f"{unit_id}: {key}")
-    report_trials = apply_coverage(session, {"ids": np.arange(mask.sum())}, modality)["ids"]
+    report_trials = covered_trial_ids(session, modality, labels["choice"])
     good = trial_geometry(trials)
     trial_ids = report_trials[good[mask][report_trials]]
     if len(trial_ids) < MIN_TRIALS:
@@ -234,7 +240,7 @@ def extract_job(job):
 
     modality, session, selected, whole_meso, subjects = job
     try:
-        one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True)
+        one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True, cache_rest=None)
         options = dict(hexes=np.array(selected, dtype=int) if modality == "meso" and not whole_meso else None,
                        cache=WHOLE_MESO_CACHE if whole_meso else CACHE)
         source = one

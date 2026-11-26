@@ -1,12 +1,15 @@
 """Checks for temporal support, fold isolation, and the paired ridge decoder."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression, Ridge
 
 from pca_pilot import fit_basis, fold_scores, outer_folds, overlaps, ridge_predictions
 from pca_meso_maps import retained_folds, spatial_pc_features
-from pca_timecourses import epoch_intervals, trial_geometry
+from pca_timecourses import covered_trial_ids, epoch_intervals, trial_geometry
 from pca_whole_meso import all_predictions, full_session_basis, lagged_components
 
 
@@ -34,6 +37,14 @@ class TestPcaPilot(unittest.TestCase):
                       stimOn_times=np.array([1, 5, 9]), firstMovement_times=np.array([2, 6, 10]),
                       feedback_times=np.array([2.5, 1000, 9.5]))
         np.testing.assert_array_equal(trial_geometry(trials), [True, False, False])
+
+    def test_partial_mesoscope_trial_coverage(self):
+        with TemporaryDirectory() as folder, patch("decode_v2.FEATURE_ROOT", Path(folder)):
+            masks = Path(folder) / "meso_trial_coverage"
+            masks.mkdir()
+            np.save(masks / "session.npy", [True, False, True, True])
+            np.testing.assert_array_equal(
+                covered_trial_ids("session", "meso", np.array([1, -1, 1, -1])), [0, 2, 3])
 
     def test_ridge_predictions_match_reference(self):
         rng = np.random.default_rng(0)
