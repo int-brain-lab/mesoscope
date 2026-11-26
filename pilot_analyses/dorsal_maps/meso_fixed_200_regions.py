@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from decode_region import decode_shuffled, shuffled_rows
-from decode_v2 import BINARY, OUT_V2, TARGETS
+from common import OUT
+from decode_v2 import BINARY, OUT_V2, TARGETS, decode_sets
 from maps_v2 import TITLE
 from meso_fixed_n_pilot import STEM as PILOT_STEM, matched_pairs, sample_session
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
@@ -27,14 +28,22 @@ def controls(pairs):
     frames = []
     for i, (sid, group) in enumerate(pairs.groupby("session"), 1):
         path = checkpoints / f"{sid}.pqt"
+        expected = pd.MultiIndex.from_product([[sid], group.region, TARGETS], names=KEYS)
         cached = path.exists()
         if cached:
             shuffled = pd.read_parquet(path)
         else:
-            session, pools = sample_session(sid, files[sid], group, brain_regions)
-            scores = decode_shuffled(session, [pool[:SIZE] for pool in pools], zlib.crc32(sid.encode()))
-            shuffled = pd.DataFrame(shuffled_rows(scores, group[["session", "region"]].to_dict("records")))
-        expected = pd.MultiIndex.from_product([[sid], group.region, TARGETS], names=KEYS)
+            legacy = OUT / "v2" / f"_{STEM}_shuffles" / path.name
+            shuffled = (pd.read_parquet(legacy).set_index(KEYS).reindex(expected).dropna().reset_index()
+                        if legacy.exists() else pd.DataFrame(columns=[*KEYS, "shuf_0"]))
+            complete = shuffled.groupby("region").target.nunique().eq(len(TARGETS))
+            shuffled = shuffled.loc[shuffled.region.isin(complete[complete].index)]
+            pending = group.loc[~group.region.isin(shuffled.region)]
+            if len(pending):
+                session, pools = sample_session(sid, files[sid], pending, brain_regions)
+                scores = decode_shuffled(session, [pool[:SIZE] for pool in pools], zlib.crc32(sid.encode()))
+                rows = shuffled_rows(scores, pending[["session", "region"]].to_dict("records"))
+                shuffled = pd.concat([shuffled, pd.DataFrame(rows)], ignore_index=True)
         actual = pd.MultiIndex.from_frame(shuffled[KEYS])
         if actual.has_duplicates or set(expected) != set(actual) or not np.isfinite(shuffled.shuf_0).all():
             raise ValueError(f"Missing, invalid or mismatched shuffled scores for {sid}")
@@ -99,10 +108,27 @@ def render(scores, all_scores, all_stats):
 
 
 def main():
-    scores = pd.read_parquet(OUT_V2 / f"{PILOT_STEM}_scores.pqt")
-    scores = scores.loc[scores.decoder_neurons == SIZE].rename(columns={"score": "all"})
     pairs = matched_pairs()
     expected = pairs[["session", "region"]].merge(pd.DataFrame({"target": TARGETS}), how="cross")
+    legacy = OUT / "v2" / f"{PILOT_STEM}_scores.pqt"
+    if legacy.exists():
+        prior = pd.read_parquet(legacy)
+        prior = prior.loc[prior.decoder_neurons.eq(SIZE), KEYS + ["score"]].rename(columns={"score": "all"})
+        scores = expected.merge(prior.dropna(subset=["all"]), on=KEYS, validate="one_to_one")
+    else:
+        scores = expected.iloc[:0].assign(all=np.nan)
+    complete = scores.groupby(["session", "region"]).size().eq(len(TARGETS))
+    ready = complete[complete].index
+    scores = scores.loc[pd.MultiIndex.from_frame(scores[["session", "region"]]).isin(ready)]
+    pending = pairs.loc[~pd.MultiIndex.from_frame(pairs[["session", "region"]]).isin(ready)]
+    files = session_files("meso")
+    regions = BrainRegions()
+    frames = [scores]
+    for sid, group in pending.groupby("session"):
+        session, pools = sample_session(sid, files[sid], group, regions)
+        for target, values in decode_sets(session, pools).items():
+            frames.append(group[["session", "region"]].assign(target=target, all=values))
+    scores = pd.concat(frames, ignore_index=True)
     if (scores.duplicated(KEYS).any() or
             set(pd.MultiIndex.from_frame(scores[KEYS])) != set(pd.MultiIndex.from_frame(expected[KEYS])) or
             not np.isfinite(scores["all"]).all()):
@@ -110,6 +136,8 @@ def main():
     shuffled = controls(pairs)
     all_scores = load()[0]["meso"]
     all_stats = pd.read_csv(OUT_V2 / "region_variance_stats.csv")
+    scores = scores.merge(pairs[["session", "region", "animal"]], on=["session", "region"],
+                          validate="many_to_one")
     render(scores.merge(shuffled, on=KEYS, validate="one_to_one"), all_scores, all_stats)
 
 

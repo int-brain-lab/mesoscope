@@ -79,7 +79,8 @@ def style_map(ax, row, col, nrows, xlim=XLIM):
 
 
 def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, intro, xlim=XLIM,
-             rows=MODS, row_names=ROW_NAME, size=HEX_SIZE, out_dir=None, cmap=CMAP, cbar_ticks=None):
+             rows=MODS, row_names=ROW_NAME, size=HEX_SIZE, out_dir=None, cmap=CMAP,
+             cbar_ticks=None, cbar_format=None):
     """per_mod[row][c] = (keys, values) or (keys, values, alpha) for row
     (modality or session) and column c, or a dict(x=, y=, v=) of points (mm)
     drawn as small circles instead of hexagons, with optional alpha."""
@@ -111,7 +112,7 @@ def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, int
                 ax.text(-0.9 / axw, 0.5, row_names[m], transform=ax.transAxes, rotation=90,
                         va="center", ha="center", fontsize=7)
         cb = fig.colorbar(pc, ax=axs[:, c], orientation="horizontal", fraction=0.04, pad=0.09,
-                          aspect=15)
+                          aspect=15, format=cbar_format)
         cb.set_label(cbar_labels[c], fontsize=6)
         cb.ax.tick_params(labelsize=5)
         if cbar_ticks is not None:
@@ -206,7 +207,7 @@ def main():
     print(pd.DataFrame(summary).to_string())
 
 
-def windows_figure():
+def windows_figure(out_dir=OUT):
     """Analysis windows per variable and modality, relative to the aligning event."""
     from matplotlib.patches import Rectangle
     ev = {"stimOn_times": "stimulus onset", "firstMovement_times": "movement onset",
@@ -237,7 +238,7 @@ def windows_figure():
     axs[-1].set_xlabel("time from event (s)")
     fig.tight_layout(h_pad=0.4)
     save_with_caption(
-        fig, OUT / "dorsal_windows",
+        fig, out_dir / "dorsal_windows",
         [f"Stimulus side: activity in {_win('stim')}.",
          f"Choice: {_win('choice')}.",
          f"Feedback: {_win('feedback')}.",
@@ -245,10 +246,8 @@ def windows_figure():
          f"around movement onset, identical for both modalities; each bin's activity is paired "
          f"with the mean absolute wheel velocity in the same bin."],
         label="dorsal_windows",
-        intro=("Analysis windows used for decoding and for the single-neuron tuning test. BWM "
-               "windows follow the Brain Wide Map single-cell analyses. Mesoscope frames are about "
-               "0.2\\,s apart, so the mesoscope stimulus, choice and feedback windows are widened to "
-               "0.3\\,s to always contain at least one frame; the mesoscope value is the mean of the "
+        intro=("Matched windows used for decoding and single-neuron tuning. Stimulus, choice "
+               "and feedback windows last 0.3\\,s in both modalities. The mesoscope value is the mean of the "
                "deconvolved trace, linearly interpolated at each neuron's own sampling times, over "
                "the window. BWM values are firing rates (spike count / window length)."))
     plt.close(fig)

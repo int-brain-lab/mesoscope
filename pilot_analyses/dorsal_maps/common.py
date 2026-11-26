@@ -28,22 +28,28 @@ OUT = HERE / "output"  # figures, tables, results (not tracked)
 # Per-session feature files are large (~10 GB in total), keep them next to the
 # ONE cache rather than in the repo.
 FEATURE_ROOT = Path.home() / "Downloads" / "ONE" / "alyx.internationalbrainlab.org" / "dorsal_maps"
+BWM_MATCHED = "bwm_matched"
+REPORT_OUT = OUT / "v7_matched"
+
+
+def feature_dir(modality):
+    """Feature directory for current report modalities."""
+    return FEATURE_ROOT / (BWM_MATCHED if modality == "bwm" else modality)
 
 VARIABLES = ("stim", "choice", "feedback")
 
 # Analysis windows (s) per variable: (alignment event, start, stop).
-# BWM windows are the ones used for the BWM single-cell tests. Meso frames are
-# ~0.2 s apart, so the meso windows are widened to 0.3 s so that each contains
-# at least one sample of the deconvolved trace (values are read off the
-# linearly interpolated per-ROI trace, so window means are well defined).
+# Report task windows are shared. Keep the original BWM extraction windows
+# available for historical caches.
 WINDOWS = {
-    "bwm": {"stim": ("stimOn_times", 0.0, 0.1),
-            "choice": ("firstMovement_times", -0.1, 0.0),
-            "feedback": ("feedback_times", 0.0, 0.2)},
+    "bwm_legacy": {"stim": ("stimOn_times", 0.0, 0.1),
+                   "choice": ("firstMovement_times", -0.1, 0.0),
+                   "feedback": ("feedback_times", 0.0, 0.2)},
     "meso": {"stim": ("stimOn_times", 0.0, 0.3),
              "choice": ("firstMovement_times", -0.3, 0.0),
              "feedback": ("feedback_times", 0.0, 0.3)},
 }
+WINDOWS["bwm"] = WINDOWS["meso"]
 # Wheel-speed decoding: 0.2 s bins (one meso frame) from -0.2 to 1.0 s
 # around first movement, for both modalities.
 WHEEL_EDGES = np.arange(-0.2, 1.0 + 1e-9, 0.2)

@@ -21,7 +21,9 @@ Usage: python population.py -> output/population.pqt
 import numpy as np
 import pandas as pd
 
-from wd_common import OUT, STREAMLINE_MODALITY, load_session, session_files, wheel_corr
+from wd_common import STREAMLINE_MODALITY, load_session, session_files, wheel_corr
+from common import REPORT_OUT
+from decode_v2 import apply_coverage
 
 N_MATCH = 30
 N_DRAWS = 20
@@ -61,8 +63,8 @@ def main():
     rows = []
     rng = np.random.default_rng(0)
     for m in ("meso", "bwm", STREAMLINE_MODALITY):
-        for sid, f in session_files(m).items():
-            s = load_session(f)
+        for sid, f in session_files(m, report=True).items():
+            s = apply_coverage(sid, load_session(f), m)
             if len(s["xyz"]) < MIN_NEURONS:
                 continue
             Xf = s["X_wheel"].astype(np.float64).reshape(len(s["X_wheel"]), -1)
@@ -71,7 +73,8 @@ def main():
             rows.append(dict(modality=m, session=sid, **session_stats(s, rng)))
         print(m, len(rows), flush=True)
     d = pd.DataFrame(rows)
-    d.to_parquet(OUT / "population.pqt")
+    REPORT_OUT.mkdir(exist_ok=True)
+    d.to_parquet(REPORT_OUT / "wheel_population.pqt")
     print(d.groupby("modality").median(numeric_only=True).round(3).T)
 
 

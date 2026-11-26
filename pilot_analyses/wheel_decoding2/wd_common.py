@@ -20,11 +20,11 @@ from make_bwm_depth import STREAMLINE_MODALITY, streamline_depth_um as depth_bel
 from decode_v2 import excluded_sessions  # noqa: E402
 
 
-def session_files(modality):
+def session_files(modality, *, report=False):
     """dorsal_maps session files without the mesoscope sessions whose trials lie
     mostly outside the imaging (dorsal_maps/imaging_coverage.py)."""
     ex = excluded_sessions()
-    return {k: v for k, v in _session_files(modality).items() if k not in ex}
+    return {k: v for k, v in _session_files(modality, report=report).items() if k not in ex}
 
 OUT = HERE / "output"
 OUT.mkdir(exist_ok=True)

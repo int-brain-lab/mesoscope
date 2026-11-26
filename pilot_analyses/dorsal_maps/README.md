@@ -75,93 +75,48 @@ to save disk space.
   On independent smooth random maps over the real bin layout it gives 6%
   false positives at p < 0.05, against 47% for the naive Spearman p.
 
-## Revision v2 (default from 2026-10-15)
+## Matched-window v7 report
 
-`output/v2/` holds the revised maps; they replace the 0.4 mm maps above as the default.
+The report uses the same 300 ms stimulus, choice, and feedback windows in
+both modalities. BWM features in `bwm_matched` store native spike rates.
+The original feature and score caches remain available in `bwm` and
+`output/v2`. The current report uses `output/v7_matched`.
 
-- **1 mm hexagons.** Centre-to-vertex 0.5 mm (`decode_v2.HEX_V2`).
-- **Depth-limited BWM (`bwm_pial640`).** Use isocortex units within 640 µm of the pia by the Allen CCF streamline lookup. This keeps 6,125 of 12,890 units in the report cache. BWM at all depths is the reference row.
-- **Revised wheel decoding.** See `../wheel_decoding2/README.md`.
-  - The wheel targets had encoder overflow jumps in 16 meso sessions; these are fixed (`fix_wheel_glitches.py`, `common.remove_wheel_jumps`).
-  - The ridge penalty is chosen by exact leave-one-trial-out error.
-  - Features: neural activity of the previous, same and next wheel bin.
-  - New target: trial-specific wheel speed (per-bin mean of the training trials removed).
-- **All-neuron binary decoding.** For sets with more neurons than trials, it fits in the row space of the trials (`gpu_decode.decode_binary(dual=True)`); this is exact and gives identical scores.
-- **20 random neurons per bin, mean over 10 draws** (`decode_v2.N_PICK`, `N_DRAWS`); bins need >= 20 neurons. The first run with 10 neurons x 3 draws is kept in `output/v2/n10_3draws`.
-- **Excluded meso sessions** (`decode_v2.excluded_sessions`). Two sessions whose task and imaging clocks are offset (`CLOCK_OFFSET`: bd92d5ef -146 s, 38438b7d -338 s; population-wheel cross-correlation peaks there and everything decodes at chance). Trials outside the imaging period are dropped and sessions with < 50 % coverage excluded (`imaging_coverage.py` -> `FEATURE_ROOT/meso_trial_coverage`).
-- **Map display.** Coverage and tuning maps use the ColorCET CET-I3 palette (install
-  with `pip install colorcet`). On decoding maps, opacity encodes the number
-  of animals per bin, reaching full opacity at four animals. The meso vs
-  `bwm_pial640` per-bin correlations are tested against a variogram-matched
-  spatial null (`controls2.spatial_test`).
-
-```
-python fix_wheel_glitches.py              # patch wheel_y of affected feature files (backup kept)
-python make_bwm_depth.py                  # FEATURE_ROOT/bwm_pial640/<pid>.npz
-python imaging_coverage.py                # trials covered by imaging, per meso session
-python decode_v2.py meso bwm_pial640 bwm     # output/v2/decoding_<modality>_auc.pqt
-python maps_v2.py                         # v2_counts, v2_decoding_n20/_all, v2_tuning, v2_summary
-python decode_bwm_depth.py                # refit 10-unit BWM decoders by registered layer
-python decode_bwm_depth.py --meso-reference  # refit 10-ROI mesoscope decoders
-python depth_profile.py                   # si_depth_profile: VISa and VISam tuning and decoding
-```
-
-## v7 decoding figures
-
-Figures 1 and 2 use 0.5 mm mesoscope hexagons (vertex to vertex) and BWM
-dots at the Alyx insertion coordinates, with separate rows for superficial
-and all-depth BWM units. The depth-limited row uses the IBL 25 µm Allen
-CCF streamline lookup for local pial depth. BWM dots use 80% opacity. Each variable has its
-own colour scale shared across rows from chance (0.5 for ROC-AUC and 0
-for wheel $R^2$) to the 99th percentile of its plotted scores. Values below
-chance use the lowest colour. Binary scores are ROC-AUC calculated from
-pooled held-out logistic decision scores. The existing inner tuning criterion
-remains balanced accuracy. Use `--cmap NAME` to change the Matplotlib colormap
-(default `cool`). The random-20, all-neuron and best-ten maps use the same mesoscope
-session--hexagon pairs and BWM insertions for each target, based on valid
-scores in all three analyses. Rendering any map requires the score caches
-for all three analyses.
-The headline table and supplementary bin-wise comparisons use 1 mm bins
-with the same superficial BWM selection.
-
-Once the feature files and mesoscope trial coverage masks are present, run:
+With ONE configured and the BWM package available in the environment, run
 
 ```sh
-python decode_v2.py meso --hex 0.25  # centre-to-vertex radius in mm
-python make_bwm_depth.py  # writes bwm_pial640
-python decode_probe.py bwm bwm_pial640
-python decode_top10.py
-python maps_v2.py --report-decoding --cmap plasma
-python build_report_v7.py --decoding-only
+python extract_bwm.py matched 2
+python extract_bwm.py matched
+python rebuild_matched_report.py
 ```
 
-The report uses `iblatlas.streamlines.utils.xyz_to_depth` for local pial
-depth throughout. Use `python make_bwm_depth.py --vertical` to reproduce the
-historical `bwm_d640` cache. Generate individual bin-wise supplement plots
-with `python maps_v2.py --supplement counts` (or `tuning` or `summary`).
-The best-ten decoder ranks units inside each outer training fold.
-If any score cache changes, regenerate all three decoding figures so
-they continue to use a matched cohort.
+The first command checks extraction on two probes. Extraction skips completed
+probes. Set `BWM_EXTRACT_WORKERS` to adjust download and extraction concurrency
+(default three). The rebuild checks unit identities, trials and wheel features
+against the original cache before changing the report. The rebuild requires
+Tectonic on `PATH`.
 
-To regenerate the supplementary depth and insertion histograms from cached
-features, run `python depth_coverage.py` followed by
-`python build_report_v7.py --figure depth_coverage`.
+Figures 1 and 2 show all-neuron and top-10 decoding on matched observations.
+Figure 3 shows single-neuron tuning and wheel correlations, with valid-test
+denominators. All maps use 0.5 mm mesoscope hexagons and BWM insertion dots.
+Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
+Spatial observations require 10 valid neurons per target and 50 eligible trials.
+Use `python maps_v2.py --cmap NAME` to change the shared map palette
+(default `plasma`).
 
-Figure 5 pools Beryl VISa and VISam. It uses
-registered Allen CCF layers for BWM and assigns mesoscope ROIs to L2/3. The
-bottom row shows individual BWM results for sessions with at least 10 units in every layer. Run
-`python decode_bwm_depth.py` to refit the BWM decoders from cached features
-and `python decode_bwm_depth.py --meso-reference` to fit the mesoscope
-decoders. Then run
-`python depth_profile.py` and
-`python build_report_v7.py --figure depth`.
+The 50% depth selection uses the 25-micron Allen CCF streamline lookup via
+`iblatlas.streamlines.utils.xyz_to_depth`. The supplement shows per-layer
+depth distributions and probe eligibility. Figure 5 pools Beryl VISa and
+VISam and fits 10-unit decoders by registered layer. Mesoscope ROIs are
+assigned to L2/3 in that plot. The bottom row shows individual BWM results
+for sessions with at least 10 units in every layer.
 
 ## Figure 4 regional analysis
 
 Run `python region_variance.py` followed by
 `python build_report_v7.py --figure region_variance`. The regional and
 trial-shuffle tables from `decode_region.py` are checked against the matching
-cohort from Figures 1--3. The stats CSV includes the blocked region permutation
+cohort from Figures 1 and 2. The stats CSV includes the blocked region permutation
 test, Holm corrections and the five-target omnibus result. The build refits
 the variance-component bootstrap from the matched scores.
 

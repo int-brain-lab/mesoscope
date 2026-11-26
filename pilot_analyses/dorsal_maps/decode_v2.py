@@ -1,46 +1,19 @@
 #!/usr/bin/env python3
-"""Revised decoding (v2) for the dorsal maps.
+"""All-neuron decoding and shared decoder settings for the dorsal report.
 
-Changes from decode.py:
-- 1 mm hexagons (centre-to-vertex 0.5 mm) are the default spatial bins;
-- BWM is also decoded from units within 640 um of the pial surface
-  (modality bwm_pial640, make_bwm_depth.py), the depth range the mesoscope could
-  plausibly see; bwm (all depths) is kept as a reference;
-- wheel speed (wheel_decoding2): wheel targets with encoder glitches fixed
-  (fix_wheel_glitches.py); ridge penalty chosen by exact leave-one-trial-out
-  error instead of leave-one-row-out (rows of a trial are correlated); neural
-  activity of the previous, same and next wheel bin as features (mesoscope
-  activity follows wheel speed by 0.15-0.25 s, BWM spikes lead it by 0.1 s);
-  two targets: "wheel" (wheel speed, as before) and "wheel_trial" (wheel speed
-  minus its mean per bin over the training trials, i.e. trial-to-trial speed
-  differences without the stereotyped time course after movement onset,
-  which alone gives R^2 ~0.4-0.6 with no neural data).
-Binary targets (stimulus side, choice, feedback) are decoded as before
-(gpu_decode.decode_binary). Per (session, bin): all neurons ("all") and the
-mean over N_DRAWS (10) draws of N_PICK (20) neurons ("n20"); bins need >= N_PICK
-neurons of the session. Mesoscope trials outside the imaging (imaging_coverage.py)
-are dropped, and sessions with fewer than half of their trials covered
-(38438b7d: imaging 840-1840 s with a 333 s gap, task 192-1924 s; its covered
-trials decode at chance) and sessions with task-imaging clock offsets
-(CLOCK_OFFSET) are left out (maps_v2 and wheel_decoding2 filter them).
-
-Usage: python decode_v2.py [meso bwm_pial640 bwm] [--hex 0.5] [--fill-binary-all]
-Writes output/v2/decoding_<modality>_auc[_hex<size>].pqt and
-output/v2/wheel_baseline_<modality>.pqt (per-session bin-only R^2).
+Use decode_v2.py for mesoscope hexagons, decode_probe.py for BWM insertions,
+and decode_top10.py for fold-specific best-ten scores.
 """
 import sys
 import warnings
-import zlib
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
 
-from common import FEATURE_ROOT, OUT, bin_neurons
+from common import FEATURE_ROOT, MIN_NEURONS, OUT, REPORT_OUT, bin_neurons
 from gpu_decode import DEVICE, decode_binary
-from make_bwm_depth import STREAMLINE_MODALITY
 from sessions import load_session, session_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wheel_decoding2"))
@@ -48,27 +21,67 @@ import ridge  # noqa: E402
 
 HEX_V2 = 0.5
 REPORT_HEX_SIZE = 0.25  # mm, centre to vertex
-N_PICK = 20       # neurons per random draw (and minimum neurons per session and bin)
-N_DRAWS = 10
+N_PICK = MIN_NEURONS
 MIN_TRIALS = 50
 WHEEL = dict(inner="loto", lags=(-1, 0, 1))
 BINARY = ("stim", "choice", "feedback")
 TARGETS = BINARY + ("wheel", "wheel_trial")
-OUT_V2 = OUT / "v2"
+OUT_V2 = REPORT_OUT
 
 
 def decode_sets(s, sets, binary=True, *, wheel=True):
+    target_sets = sets if isinstance(sets, dict) else dict.fromkeys(TARGETS, sets)
     out = {}
     if binary:
         labels = {"stim": s["stim_left"], "choice": (s["choice"] == 1).astype(int), "feedback": s["reward"]}
         Xt = torch.as_tensor(s["X_task"], device=DEVICE, dtype=torch.float64)
-        out = {t: decode_binary(Xt[:, :, j].T, sets, labels[t], roc_auc=True) for j, t in enumerate(BINARY)}
+        out = {t: decode_binary(Xt[:, :, j].T, target_sets[t], labels[t], roc_auc=True)
+               for j, t in enumerate(BINARY)}
     if not wheel:
         return out
     F = s["X_wheel"].astype(np.float64).transpose(1, 2, 0)
-    out["wheel"] = ridge.decode(F, sets, s["wheel_y"], **WHEEL)
-    out["wheel_trial"] = ridge.decode(F, sets, s["wheel_y"], target="residual", **WHEEL)
+    for target, mode in (("wheel", "speed"), ("wheel_trial", "residual")):
+        pool = target_sets[target]
+        out[target] = ridge.decode(F, pool, s["wheel_y"], target=mode, **WHEEL) if pool else []
     return out
+
+
+def valid_neurons(session, target):
+    """Finite, nonconstant features for a decoder target after trial QC."""
+    x = (session["X_task"][:, :, BINARY.index(target)] if target in BINARY
+         else session["X_wheel"].reshape(len(session["xyz"]), -1))
+    valid = np.isfinite(x).all(axis=1) & (np.ptp(x, axis=1) > 0)
+    if target not in BINARY and not np.isfinite(session["wheel_y"]).all():
+        valid[:] = False
+    return valid
+
+
+def valid_pools(session, pools, target):
+    valid = valid_neurons(session, target)
+    return [pool[valid[pool]] for pool in pools]
+
+
+def all_score_rows(session, pools, locations, cached=None):
+    target_pools = {t: valid_pools(session, pools, t) for t in TARGETS}
+    keep = {t: [i for i, p in enumerate(target_pools[t]) if len(p) >= N_PICK] for t in TARGETS}
+    n_trials = len(session["choice"])
+    reused = {}
+    if cached:
+        for t, indices in keep.items():
+            for i in indices:
+                key = (locations[i]["hex"], t, len(target_pools[t][i]), n_trials)
+                if key in cached:
+                    reused[t, i] = cached[key]
+    pending = {t: [i for i in indices if (t, i) not in reused] for t, indices in keep.items()}
+    sets = {t: [target_pools[t][i] for i in pending[t]] for t in TARGETS}
+    scores = decode_sets(session, sets) if any(sets.values()) else {t: [] for t in TARGETS}
+    values = {(t, i): score for t in TARGETS for i, score in zip(pending[t], scores[t])}
+    values.update(reused)
+    return [
+        dict(**locations[i], target=t, n_neurons=len(target_pools[t][i]),
+             n_trials=n_trials, all=values[t, i])
+        for t in TARGETS for i in keep[t]
+    ]
 
 
 TRIAL_KEYS = ("X_task", "X_wheel")
@@ -110,32 +123,15 @@ def excluded_sessions():
     return low | set(CLOCK_OFFSET)
 
 
-def run_session(sid, s, hex_size, binary=True, *, random_only=False, wheel=True):
+def run_session(sid, s, hex_size, cached=None):
     if len(s["choice"]) < MIN_TRIALS:
         return pd.DataFrame()
     keys = bin_neurons(s["xyz"], size=hex_size)
-    rng = np.random.default_rng(zlib.crc32(sid.encode()))
-    bins, sets = [], []
-    for k in np.unique(keys):
-        idx = np.flatnonzero(keys == k)
-        if idx.size < N_PICK:
-            continue
-        bins.append((int(k), idx.size))
-        if not random_only:
-            sets.append(idx)
-        sets.extend(rng.choice(idx, N_PICK, replace=False) for _ in range(N_DRAWS))
-    if not bins:
-        return pd.DataFrame()
-    sc = decode_sets(s, sets, binary, wheel=wheel)
-    per = N_DRAWS + int(not random_only)
-    rows = []
-    for b, (k, n) in enumerate(bins):
-        for t in sc:
-            v = sc[t][b * per:(b + 1) * per]
-            rows.append(dict(session=sid, hex=k, n_neurons=n, n_trials=len(s["choice"]), target=t,
-                             all=np.nan if random_only else v[0],
-                             n20=np.nanmean(v if random_only else v[1:])))
-    return pd.DataFrame(rows)
+    bins, counts = np.unique(keys, return_counts=True)
+    bins = bins[counts >= N_PICK]
+    pools = [np.flatnonzero(keys == k) for k in bins]
+    locations = [dict(session=sid, hex=k) for k in bins]
+    return pd.DataFrame(all_score_rows(s, pools, locations, cached)) if pools else pd.DataFrame()
 
 
 def out_name(modality, hex_size=HEX_V2, *, legacy=False):
@@ -146,56 +142,44 @@ def out_name(modality, hex_size=HEX_V2, *, legacy=False):
 def run(modality, hex_size=HEX_V2):
     warnings.filterwarnings("ignore")
     OUT_V2.mkdir(exist_ok=True)
-    groups = list(session_files(modality).items())
+    excluded = excluded_sessions() if modality == "meso" else set()
+    groups = [(sid, files) for sid, files in session_files(modality, report=True).items()
+              if sid not in excluded]
     res, base = [], []
-    with ThreadPoolExecutor(2) as pool:
-        loaded = pool.map(lambda g: load_session(g[1]), groups)
-        for i, ((sid, _), s) in enumerate(zip(groups, loaded)):
-            s = apply_coverage(sid, s, modality)
-            df = run_session(sid, s, hex_size)
-            res.append(df)
-            if len(s["choice"]) >= MIN_TRIALS:
-                base.append(dict(session=sid, bin_baseline=ridge.bin_baseline(s["wheel_y"])))
-            print(modality, i + 1, len(groups), sid, len(df), flush=True)
+    prior = {}
+    path = OUT / "v2" / out_name(modality, hex_size).name
+    if modality == "meso" and hex_size == REPORT_HEX_SIZE and path.exists():
+        # Meso task/wheel features, coverage masks, folds and decoder scores are unchanged.
+        old = pd.read_parquet(path).dropna(subset=["all"])
+        prior = {sid: g.set_index(["hex", "target", "n_neurons", "n_trials"])["all"].to_dict()
+                 for sid, g in old.groupby("session")}
+    checkpoint = OUT_V2 / f"all_{modality}_hex{hex_size:g}"
+    checkpoint.mkdir(exist_ok=True)
+    for i, (sid, files) in enumerate(groups, start=1):
+        s = apply_coverage(sid, load_session(files), modality)
+        path = checkpoint / f"{sid}.pqt"
+        if path.exists():
+            df = pd.read_parquet(path)
+        else:
+            df = run_session(sid, s, hex_size, prior.get(sid))
+            tmp = path.with_suffix(".tmp")
+            df.to_parquet(tmp, index=False)
+            tmp.replace(path)
+        res.append(df)
+        if len(s["choice"]) >= MIN_TRIALS:
+            base.append(dict(session=sid, bin_baseline=ridge.bin_baseline(s["wheel_y"])))
+        print(modality, i, len(groups), sid, len(df), flush=True)
     out = pd.concat(res, ignore_index=True)
     out.to_parquet(out_name(modality, hex_size))
     pd.DataFrame(base).to_parquet(OUT_V2 / f"wheel_baseline_{modality}.pqt")
     return out
 
 
-def fill_binary_all(modality, hex_size=HEX_V2):
-    """Fill the all-neuron scores of the binary targets where they are missing
-    (decode.py results reused from an n10-only run)."""
-    warnings.filterwarnings("ignore")
-    path = out_name(modality, hex_size)
-    d = pd.read_parquet(path)
-    miss = d.target.isin(BINARY) & d["all"].isna()
-    todo = d[miss].session.unique()
-    files = session_files(modality)
-    for i, sid in enumerate(todo):
-        s = apply_coverage(sid, load_session(files[sid]), modality)
-        keys = bin_neurons(s["xyz"], size=hex_size)
-        rows = d[miss & (d.session == sid)].drop_duplicates("hex")
-        sets = [np.flatnonzero(keys == k) for k in rows.hex]
-        for t, scores in decode_sets(s, sets, wheel=False).items():
-            for k, v in zip(rows.hex, scores):
-                d.loc[(d.session == sid) & (d.hex == k) & (d.target == t), "all"] = v
-        print(modality, "all-neuron binary", i + 1, len(todo), sid, flush=True)
-        if (i + 1) % 10 == 0:
-            d.to_parquet(path)                                   # checkpoint; reruns skip filled rows
-    d.to_parquet(path)
-    return d
-
-
 if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("modality", nargs="*", default=["meso", STREAMLINE_MODALITY, "bwm"])
-    ap.add_argument("--hex", type=float, default=HEX_V2, help="hexagon centre-to-vertex size, mm")
-    ap.add_argument("--fill-binary-all", action="store_true",
-                    help="only fill missing all-neuron binary scores of an existing output")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("modality", nargs="*", default=["meso"])
+    ap.add_argument("--hex", type=float, default=REPORT_HEX_SIZE, help="hexagon centre-to-vertex size, mm")
     a = ap.parse_args()
     for m in a.modality:
-        if not a.fill_binary_all:
-            run(m, a.hex)
-        fill_binary_all(m, a.hex)
+        run(m, a.hex)

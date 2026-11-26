@@ -14,30 +14,33 @@ import argparse
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "output"
+MATCHED = OUT / "v7_matched"
 WD2 = HERE.parent / "wheel_decoding2" / "output"
 REPORT = HERE / "report_v7"
 
 FIGURES = {  # key in main.tex: output stem (path without suffix)
-    "windows": OUT / "dorsal_windows",
-    "counts": OUT / "v2" / "v2_counts",
-    "tuning": OUT / "v2" / "v2_tuning",
-    "decoding_n20": OUT / "v2" / "v2_decoding_n20",
-    "decoding_all": OUT / "v2" / "v2_decoding_all",
-    "decoding_top10": OUT / "v2" / "v2_decoding_top10",
-    "region_variance": OUT / "v2" / "region_variance",
-    "summary": OUT / "v2" / "v2_summary",
-    "meso_size_scaling": OUT / "v2" / "meso_size_scaling",
-    "meso_fixed_200_regions": OUT / "v2" / "meso_fixed_200_regions",
-    "depth": OUT / "v2" / "si_depth_profile",
-    "depth_coverage": OUT / "v2" / "si_depth_coverage",
+    "windows": MATCHED / "dorsal_windows",
+    "counts": MATCHED / "v2_counts",
+    "tuning": MATCHED / "v2_tuning",
+    "decoding_all": MATCHED / "v2_decoding_all",
+    "decoding_top10": MATCHED / "v2_decoding_top10",
+    "region_variance": MATCHED / "region_variance",
+    "summary": MATCHED / "v2_summary",
+    "meso_size_scaling": MATCHED / "meso_size_scaling",
+    "meso_fixed_200_regions": MATCHED / "meso_fixed_200_regions",
+    "depth": MATCHED / "si_depth_profile",
+    "depth_coverage": MATCHED / "si_depth_coverage",
+    "layer_depth": MATCHED / "si_layer_depth",
     "rasters": WD2 / "fig1_rasters",
     "checks": WD2 / "fig2_checks",
-    "population": WD2 / "fig3_population",
+    "population": MATCHED / "fig3_population",
 }
+WHEEL_FIGURES = {"rasters", "checks"}
 
 
 def caption_of(stem):
@@ -60,20 +63,35 @@ def figure_tex(key, stem):
 
 def build(decoding_only=False, figures=None):
     fig_dir = REPORT / "figures"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    keys = ("decoding_n20", "decoding_all", "decoding_top10") if decoding_only else (figures or FIGURES)
-    for key in keys:
-        stem = FIGURES[key]
-        shutil.copy(stem.parent / f"{stem.name}_panels.pdf", fig_dir / f"{key}.pdf")
-        (fig_dir / f"{key}.tex").write_text(figure_tex(key, stem))
-    subprocess.run(["tectonic", "-X", "compile", "main.tex"], cwd=REPORT, check=True)
+    keys = ("decoding_all", "decoding_top10") if decoding_only else (
+        figures or [key for key in FIGURES if key not in WHEEL_FIGURES]
+    )
+    with TemporaryDirectory(prefix="report-v7-") as tmp:
+        stage = Path(tmp)
+        staged_figures = stage / "figures"
+        shutil.copytree(fig_dir, staged_figures)
+        shutil.copy(REPORT / "main.tex", stage / "main.tex")
+        for key in keys:
+            stem = FIGURES[key]
+            shutil.copy(stem.parent / f"{stem.name}_panels.pdf", staged_figures / f"{key}.pdf")
+            (staged_figures / f"{key}.tex").write_text(figure_tex(key, stem), encoding="utf-8")
+        for name in ("headline.tex", "region_results.tex"):
+            if (MATCHED / name).is_file():
+                shutil.copy(MATCHED / name, staged_figures / name)
+        subprocess.run(["tectonic", "-X", "compile", "main.tex"], cwd=stage, check=True)
+        for key in keys:
+            for ext in ("pdf", "tex"):
+                shutil.copy(staged_figures / f"{key}.{ext}", fig_dir / f"{key}.{ext}")
+        for name in ("headline.tex", "region_results.tex"):
+            shutil.copy(staged_figures / name, fig_dir / name)
+        shutil.copy(stage / "main.pdf", REPORT / "main.pdf")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--decoding-only", action="store_true",
-                       help="Replace Figures 1 through 3 and reuse the other report panels.")
+                       help="Replace both decoding maps and reuse the other report panels.")
     group.add_argument("--figure", action="append", choices=FIGURES,
                        help="Replace a named figure. Repeat to select multiple figures.")
     args = parser.parse_args()

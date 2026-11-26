@@ -10,6 +10,8 @@ FEATURE_ROOT/bwm/<pid>.npz. Spike files this run downloaded (spikes.*,
 passingSpikes.table.pqt) are deleted
 afterwards (disk space).
 
+`python extract_bwm.py matched` writes native spike rates in the mesoscope
+windows to FEATURE_ROOT/bwm_matched/<pid>.npz for the current report.
 `python extract_bwm.py w03` writes the control variant to
 FEATURE_ROOT/bwm_w03/<pid>.npz: X_task / X_wheel are firing rates in the
 mesoscope windows (0.3 s for stim / choice / feedback), and X_task_fr /
@@ -19,6 +21,7 @@ read out like a mesoscope trace (linear interpolation between frame
 centres, mean over the window; common.interp_window_means).
 """
 import sys
+import os
 import traceback
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -28,13 +31,15 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import (FEATURE_ROOT, interp_window_means, isocortex_mask,  # noqa: E402
+from common import (BWM_MATCHED, FEATURE_ROOT, interp_window_means, isocortex_mask,  # noqa: E402
                     spike_window_rates, task_intervals, trial_labels, trial_mask, wheel_speed)
 
 OUTDIR = FEATURE_ROOT / "bwm"
 VARIANT = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].isdigit() else None
 if VARIANT == "w03":
     OUTDIR = FEATURE_ROOT / "bwm_w03"
+elif VARIANT == "matched":
+    OUTDIR = FEATURE_ROOT / BWM_MATCHED
 FRAME_PERIOD = 0.205  # s, the mesoscope frame period
 CLUSTERS_PQT = FEATURE_ROOT.parent / "bwm_tables" / "clusters.pqt"
 
@@ -76,7 +81,8 @@ def extract(row):
     from one.api import ONE
     from iblatlas.regions import BrainRegions
     from brainwidemap import load_good_units
-    one = ONE()
+    # Workers can read the same Alyx session metadata concurrently on Windows.
+    one = ONE(cache_rest=None)
     try:
         # only this probe's folder: probes of one session may run in parallel workers
         probe_path = one.eid2path(eid) / "alf" / row["probe_name"]
@@ -89,7 +95,7 @@ def extract(row):
         trials = one.load_object(eid, "trials", collection="alf")
         mask = trial_mask(trials)
         lab = trial_labels(trials, mask)
-        iv = task_intervals(trials, mask, "meso" if VARIANT == "w03" else "bwm")
+        iv = task_intervals(trials, mask, "bwm" if VARIANT in ("w03", "matched") else "bwm_legacy")
         wheel = one.load_object(eid, "wheel", collection="alf")
         wy = wheel_speed(wheel["timestamps"], wheel["position"], iv[:, 3:])
 
@@ -99,11 +105,14 @@ def extract(row):
             Xf = frame_sampled(spikes["times"], spikes["clusters"], cids, iv)
             extra = dict(X_task_fr=Xf[:, :, :3].astype(np.float32),
                          X_wheel_fr=Xf[:, :, 3:].astype(np.float16))
-        np.savez_compressed(
-            out, pid=pid, eid=eid, modality="bwm", xyz=xyz,
-            atlas_id=clusters["atlas_id"].values[keep],
-            X_task=X[:, :, :3].astype(np.float32), X_wheel=X[:, :, 3:].astype(np.float16),
-            wheel_y=wy.astype(np.float32), **lab, **extra)
+        tmp = out.with_suffix(".tmp")
+        with tmp.open("wb") as stream:
+            np.savez_compressed(
+                stream, pid=pid, eid=eid, modality="bwm", xyz=xyz,
+                atlas_id=clusters["atlas_id"].values[keep],
+                X_task=X[:, :, :3].astype(np.float32), X_wheel=X[:, :, 3:].astype(np.float16),
+                wheel_y=wy.astype(np.float32), **lab, **extra)
+        tmp.replace(out)
         del spikes
         for f in set(probe_path.rglob("*pikes*")) - before:
             f.unlink()
@@ -119,6 +128,10 @@ if __name__ == "__main__":
     if sys.argv[-1].isdigit():
         rows = rows[: int(sys.argv[-1])]
     print(len(rows), "insertions", flush=True)
-    with ProcessPoolExecutor(3) as ex:
+    failed = False
+    with ProcessPoolExecutor(int(os.environ.get("BWM_EXTRACT_WORKERS", "3"))) as ex:
         for pid, status in ex.map(extract, rows):
             print(pid, status, flush=True)
+            failed |= status.startswith("FAILED")
+    if failed:
+        raise SystemExit(1)

@@ -1,6 +1,6 @@
 """Decode the ten most selective units per mesoscope bin or BWM insertion.
 
-Usage: python decode_top10.py [meso bwm_pial640 bwm]
+Usage: python decode_top10.py [meso bwm bwm_pial50pct]
 Uses the same candidate pools, trial QC and outer folds as the v7 decoding maps.
 """
 import argparse
@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from common import FEATURE_ROOT, MIN_NEURONS, bin_neurons
+from common import MIN_NEURONS, bin_neurons, feature_dir
 from decode_probe import probe_output
 from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_SIZE,
-                       WHEEL, apply_coverage, excluded_sessions, ridge)
+                       WHEEL, apply_coverage, excluded_sessions, ridge, valid_pools)
 from gpu_decode import DEVICE, decode_binary, outer_train, outer_train_wheel
 from make_bwm_depth import STREAMLINE_MODALITY
 from selection import auc_selectivity, corr_selectivity, top_sets
@@ -32,13 +32,18 @@ def selected_scores(s, pools, *, wheel=True):
     y_binary = (s["stim_left"], (s["choice"] == 1).astype(int), s["reward"])
     scores = {}
     for i, (name, y) in enumerate(zip(BINARY, y_binary)):
+        scores[name] = np.full(len(pools), np.nan)
         if np.bincount(y, minlength=2).min() < 5:
-            scores[name] = np.full(len(pools), np.nan)
             continue
         x = torch.as_tensor(s["X_task"][:, :, i].T, device=DEVICE, dtype=torch.float64)
         train = torch.as_tensor(outer_train(y), device=DEVICE)
         rank = auc_selectivity(x, y, train).cpu().numpy()
-        scores[name] = decode_binary(x, top_sets(rank, pools), y, roc_auc=True)
+        candidates = valid_pools(s, pools, name)
+        valid = [j for j, pool in enumerate(candidates)
+                 if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
+        if valid:
+            selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
+            scores[name][valid] = decode_binary(x, selected, y, roc_auc=True)
 
     if not wheel:
         return scores
@@ -49,9 +54,10 @@ def selected_scores(s, pools, *, wheel=True):
     yw = torch.as_tensor(y.reshape(-1), device=DEVICE, dtype=torch.float64)
     train = torch.as_tensor(outer_train_wheel(nt, nb), device=DEVICE)
     rank = corr_selectivity(x, yw, train, absolute=False).cpu().numpy()
-    valid = [j for j, pool in enumerate(pools)
+    candidates = valid_pools(s, pools, "wheel")
+    valid = [j for j, pool in enumerate(candidates)
              if (np.isfinite(rank[:, pool]).sum(axis=1) >= MIN_NEURONS).all()]
-    selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [pools[j] for j in valid])
+    selected = top_sets(np.nan_to_num(rank, nan=-np.inf), [candidates[j] for j in valid])
     for target, mode in (("wheel", "speed"), ("wheel_trial", "residual")):
         scores[target] = np.full(len(pools), np.nan)
         if selected:
@@ -65,7 +71,7 @@ def run(modality, *, wheel=True):
     if probes is not None:
         probes = probes.drop_duplicates("pid").set_index("pid")
     rows = []
-    for path in sorted((FEATURE_ROOT / modality).glob("*.npz")):
+    for path in sorted(feature_dir(modality).glob("*.npz")):
         if path.stem in exclude or (probes is not None and path.stem not in probes.index):
             continue
         s = apply_coverage(path.stem, load_session([path]), modality)
@@ -79,17 +85,21 @@ def run(modality, *, wheel=True):
             loc = [dict(session=path.stem, hex=k) for k in bins]
         else:
             p = probes.loc[path.stem]
+            if len(s["xyz"]) < N_PICK:
+                continue
             pools = [np.arange(len(s["xyz"]))]
             loc = [dict(pid=path.stem, session=p.session, entry_x=p.entry_x, entry_y=p.entry_y)]
         if not pools:
             continue
         scores = selected_scores(s, pools, wheel=wheel)
         rows.extend(dict(**place, n_neurons=len(pool), n_trials=len(s["choice"]), target=t, top10=v)
-                    for t, vals in scores.items() for place, pool, v in zip(loc, pools, vals))
+                    for t, vals in scores.items()
+                    for place, pool, v in zip(loc, valid_pools(s, pools, t), vals))
         print(modality, path.stem, len(pools), flush=True)
     if not rows:
         raise ValueError(f"No eligible cached features for {modality}")
     result = pd.DataFrame(rows)
+    OUT_V2.mkdir(exist_ok=True)
     if wheel:
         result.to_parquet(top10_output(modality), index=False)
     return result

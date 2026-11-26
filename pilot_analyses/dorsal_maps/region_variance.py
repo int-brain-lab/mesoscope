@@ -72,33 +72,35 @@ COMP_COL = {"region": "#8c2981", "animal": "#de4968", "session": "#fe9f6d", "res
 rng = np.random.default_rng(0)
 
 
+def load_modality(modality, cohort, shared=REGIONS):
+    if modality == "meso":
+        stem, shuffle_stem, unit = "meso_region", "meso_region", "session"
+        keys, ids = ["target", "session", "region"], ["target", "session"]
+    else:
+        stem, shuffle_stem, unit = "bwm_probe_region", "bwm_probe", "pid"
+        keys, ids = ["target", "pid"], ["target", "session", "pid"]
+    scores = pd.read_parquet(OUT_V2 / f"decoding_{stem}_auc.pqt")
+    scores = scores.loc[np.isfinite(scores["all"]) & scores.region.isin(shared)]
+    scores = scores.merge(cohort[ids].drop_duplicates(), on=ids, validate="many_to_one")
+    if modality == "bwm":
+        map_scores = cohort[ids + ["all"]].rename(columns={"all": "map_score"})
+        scores = scores.merge(map_scores, on=ids, validate="one_to_one")
+        np.testing.assert_allclose(scores["all"], scores.map_score, rtol=0, atol=1e-12)
+    shuffled = pd.read_parquet(OUT_V2 / f"decoding_{shuffle_stem}_shuf_auc.pqt")
+    scores = scores.merge(shuffled, on=keys, validate="one_to_one", how="left", indicator=True)
+    if scores.empty or not scores["_merge"].eq("both").all():
+        raise ValueError(f"Missing {modality} region scores or trial-shuffle rows for the matched cohort")
+    scores = scores.drop(columns="_merge").assign(unit=scores[unit], animal=scores.session.map(SUBJ),
+                                                   logN=np.log(scores.n_neurons))
+    if scores.animal.isna().any() or not np.isfinite(scores.logN).all():
+        raise ValueError(f"Missing animal or invalid neuron count in {modality} scores")
+    return scores
+
+
 def load():
     matched, _ = load_matched_decoding()
     shared = list(REGIONS)
-    d = {}
-    for modality, stem, shuffle_stem, unit, keys in (
-        ("meso", "meso_region", "meso_region", "session", ["target", "session", "region"]),
-        ("bwm", "bwm_probe_region", "bwm_probe", "pid", ["target", "pid"]),
-    ):
-        scores = pd.read_parquet(OUT_V2 / f"decoding_{stem}_auc.pqt")
-        scores = scores.loc[np.isfinite(scores["all"]) & scores.region.isin(shared)]
-        ids = ["target", "session"] if modality == "meso" else ["target", "session", "pid"]
-        cohort = matched[modality]
-        scores = scores.merge(cohort[ids].drop_duplicates(), on=ids, validate="many_to_one")
-        if modality == "bwm":
-            map_scores = cohort[ids + ["all"]].rename(columns={"all": "map_score"})
-            scores = scores.merge(map_scores, on=ids, validate="one_to_one")
-            np.testing.assert_allclose(scores["all"], scores.map_score, rtol=0, atol=1e-12)
-        shuffled = pd.read_parquet(OUT_V2 / f"decoding_{shuffle_stem}_shuf_auc.pqt")
-        scores = scores.merge(shuffled, on=keys, validate="one_to_one", how="left", indicator=True)
-        if scores.empty or not scores["_merge"].eq("both").all():
-            raise ValueError(f"Missing {modality} region scores or trial-shuffle rows for the matched cohort")
-        scores = scores.drop(columns="_merge").assign(unit=scores[unit], animal=scores.session.map(SUBJ),
-                                                       logN=np.log(scores.n_neurons))
-        if scores.animal.isna().any() or not np.isfinite(scores.logN).all():
-            raise ValueError(f"Missing animal or invalid neuron count in {modality} scores")
-        d[modality] = scores
-
+    d = {m: load_modality(m, matched[m], shared) for m in MODS}
     files = {t: BWM_PAPER / f"{v}_stage2.pqt" for t, v in PAPER_VAR.items()}
     if all(path.is_file() for path in files.values()):
         paper = pd.concat([pd.read_parquet(path).assign(target=t) for t, path in files.items()])
@@ -634,16 +636,40 @@ def render(d, shared, st, pm):
     examples.to_csv(OUT_V2 / "region_variance_example_tests.csv", index=False)
 
 
-def main():
-    d, shared = load()
+def fit_meso(d):
     st = analyse(d).merge(bootstrap(d), on="target", validate="one_to_one")
-    st.to_csv(OUT_V2 / "region_variance_stats.csv", index=False)
     pm = per_mouse(d)
+    st.to_csv(OUT_V2 / "region_variance_stats.csv", index=False)
     pm.to_csv(OUT_V2 / "region_variance_per_mouse.csv", index=False)
+    return st, pm
+
+
+def main(*, reuse_meso_fit=False):
+    d, shared = load()
+    if reuse_meso_fit:
+        st = pd.read_csv(OUT_V2 / "region_variance_stats.csv")
+        pm = pd.read_csv(OUT_V2 / "region_variance_per_mouse.csv")
+    else:
+        st, pm = fit_meso(d)
+    fit = st.loc[st.modality.eq("meso")]
+    region = fit.frac_region
+    recording = fit.frac_session + fit.frac_animal
+    partial = fit.region_partial_r2
+    text = (f"The fitted region share across targets was {100 * region.min():.0f}--"
+            f"{100 * region.max():.0f}\\%, and the combined session and animal share was "
+            f"{100 * recording.min():.0f}--{100 * recording.max():.0f}\\%. "
+            f"The within-session region permutation test gave omnibus "
+            f"$p={fit.p_region_omnibus.iloc[0]:.4g}$ across the five targets. "
+            f"After accounting for session and neuron count, region partial $R^2$ ranged from "
+            f"{partial.min():.2f} to {partial.max():.2f}.\n")
+    (OUT_V2 / "region_results.tex").write_text(text)
     render(d, shared, st, pm)
     print(st[["target", "region_partial_r2", "p_region", "p_region_holm", "p_region_omnibus",
               "region_sessions", "region_mice", "region_labels"]].to_string(index=False), flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reuse-meso-fit", action="store_true", help="Render using the existing mesoscope fits.")
+    main(reuse_meso_fit=parser.parse_args().reuse_meso_fit)

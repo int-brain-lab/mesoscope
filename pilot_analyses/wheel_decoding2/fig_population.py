@@ -10,15 +10,17 @@ import numpy as np
 import pandas as pd
 from scipy.stats import mannwhitneyu
 
-from wd_common import COL, NAME, NATURE_DOUBLE_COL_IN, OUT, STREAMLINE_MODALITY, panel_label, save_with_caption, style_axes
+from wd_common import COL, NAME, NATURE_DOUBLE_COL_IN, STREAMLINE_MODALITY, panel_label, save_with_caption, style_axes
+from common import REPORT_OUT
+from make_bwm_depth import MAX_DEPTH_PCT
 
 MODS = ("meso", "bwm", STREAMLINE_MODALITY)
-NAME = {**NAME, STREAMLINE_MODALITY: "BWM, \u2264640 \u00b5m"}
+NAME = {**NAME, STREAMLINE_MODALITY: f"BWM, \u2264{MAX_DEPTH_PCT}% relative depth"}
 COL = {**COL, STREAMLINE_MODALITY: "tab:pink"}
 
 
 def main():
-    d = pd.read_parquet(OUT / "population.pqt")
+    d = pd.read_parquet(REPORT_OUT / "wheel_population.pqt")
     med = d.groupby("modality").median(numeric_only=True)
     cnt = d.groupby("modality").size()
     fig, axs = plt.subplots(1, 4, figsize=(NATURE_DOUBLE_COL_IN, 1.9), gridspec_kw=dict(wspace=0.55))
@@ -68,7 +70,7 @@ def main():
         "in both the even and the odd trials: median "
         f"{med.loc['meso', 'frac_pos']:.1%} (mesoscope, {cnt['meso']} sessions), "
         f"{med.loc['bwm', 'frac_pos']:.1%} (BWM isocortex, {cnt['bwm']}), "
-        f"{med.loc[STREAMLINE_MODALITY, 'frac_pos']:.1%} (BWM units within 640\\,$\\mu$m of the pia by Allen CCF streamline depth, "
+        f"{med.loc[STREAMLINE_MODALITY, 'frac_pos']:.1%} (BWM units within {MAX_DEPTH_PCT}% relative pial depth, "
         f"{cnt[STREAMLINE_MODALITY]}).".replace("%", "\\%"),
         "Correlation with wheel speed in the odd trials of the mean z-scored activity of the 10 neurons that "
         "correlate best on the even trials, against the number of neurons in the session (one dot per session).",
@@ -80,11 +82,10 @@ def main():
         f"{f('meso', 'r_top10_trial')} vs {f('bwm', 'r_top10_trial')} (all neurons), "
         f"{f('meso', 'r_top10_trial_match')} vs {f('bwm', 'r_top10_trial_match')} (30 neurons).",
     ]
-    intro = ("Wheel-speed correlates are rare in the mesoscope but present: among thousands of neurons per "
-             "session the best 10 track wheel speed in held-out trials as well as the best BWM units, but a "
-             "random set of 30 neurons, as in a small spatial bin, contains far fewer of them than a BWM set "
-             "of the same size. Sessions with $\\geq$30 neurons and $\\geq$50 trials.")
-    save_with_caption(fig, OUT / "fig3_population", caps, "wd2_population", intro=intro)
+    intro = ("Replicable wheel-speed correlations and held-out scores for the highest-ranked units. "
+             "The population comparisons use whole sessions and random samples of 30 neurons. "
+             "Sessions have $\\geq$30 neurons and $\\geq$50 trials.")
+    save_with_caption(fig, REPORT_OUT / "fig3_population", caps, "wd2_population", intro=intro)
 
 
 if __name__ == "__main__":

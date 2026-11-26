@@ -67,7 +67,7 @@ def collect_wheel(cohorts):
 
 def tuning_flags(modality, units, wheel):
     columns = ["session", "atlas_id", *(f"p_{v}" for v in VARIABLES)]
-    tun = pd.read_parquet(OUT / f"tuning_{modality}.pqt", columns=columns,
+    tun = pd.read_parquet(OUT_V2 / f"tuning_{modality}.pqt", columns=columns,
                           filters=[("session", "in", units.session.unique().tolist())])
     tun["unit"] = tun.groupby("session", sort=False).cumcount()
     tun = units.merge(tun, on=["session", "unit"], how="left", validate="one_to_one")

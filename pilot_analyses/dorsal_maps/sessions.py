@@ -4,13 +4,14 @@ from collections import defaultdict
 
 import numpy as np
 
-from common import FEATURE_ROOT
+from common import FEATURE_ROOT, feature_dir
 
 LABEL_KEYS = ("c_L", "c_R", "stim_left", "choice", "reward", "block")
 
 
-def session_files(modality):
-    files = sorted((FEATURE_ROOT / modality).glob("*.npz"))
+def session_files(modality, *, report=False):
+    directory = feature_dir(modality) if report else FEATURE_ROOT / modality
+    files = sorted(directory.glob("*.npz"))
     if modality == "meso":
         return {f.stem: [f] for f in files}
     groups = defaultdict(list)

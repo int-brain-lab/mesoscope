@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """Decode BWM activity per probe and attach its insertion coordinates.
 
-Use all eligible isocortex units or ten reproducible draws of 20 units on
-each probe. Coordinates are Alyx trajectory entry points, preferring aligned
+Use all eligible isocortex units on each probe. Coordinates are Alyx trajectory entry points, preferring aligned
 histology, then histology, then micro-manipulator records.
 
-Usage: python decode_probe.py [bwm bwm_d640 bwm_pial640]
-Writes output/v2/decoding_<modality>_probe_auc.pqt.
+Usage: python decode_probe.py [bwm bwm_pial50pct]
+Writes output/v7_matched/decoding_<modality>_probe_auc.pqt.
 """
 import argparse
 import warnings
-import zlib
 
 import numpy as np
 import pandas as pd
 
-from common import FEATURE_ROOT
-from decode_v2 import BINARY, MIN_TRIALS, N_DRAWS, N_PICK, OUT_V2, decode_sets
+from common import OUT, feature_dir
+from decode_v2 import MIN_TRIALS, N_PICK, OUT_V2, all_score_rows
 from make_bwm_depth import STREAMLINE_MODALITY
 from sessions import load_session
 
@@ -43,34 +41,57 @@ def probe_output(modality, *, legacy=False):
     return OUT_V2 / f"decoding_{modality}_probe{suffix}.pqt"
 
 
-def run(modality="bwm", *, cached=None):
-    warnings.filterwarnings("ignore")
-    files = sorted((FEATURE_ROOT / modality).glob("*.npz"))
-    res = []
-    for i, f in enumerate(files):
-        s = load_session([f])
-        n = len(s["xyz"])
-        if n < N_PICK or len(s["choice"]) < MIN_TRIALS:
-            continue
-        rng = np.random.default_rng(zlib.crc32(f.stem.encode()))
-        units = np.arange(n)
-        sets = [units] + [rng.choice(units, N_PICK, replace=False) for _ in range(N_DRAWS)]
-        scores = decode_sets(s, sets, wheel=cached is None)
-        with np.load(f) as z:
-            eid = str(z["eid"])
-        res.extend(dict(pid=f.stem, session=eid, n_neurons=n, n_trials=len(s["choice"]),
-                        target=t, all=v[0], n20=np.nanmean(v[1:])) for t, v in scores.items())
-        print(i + 1, len(files), f.stem, n, flush=True)
-    if not res:
-        raise ValueError(f"No eligible probe features for {modality} in {FEATURE_ROOT / modality}")
-    d = pd.DataFrame(res)
-    if cached is None:
-        ep = entry_points(d.pid.unique().tolist())
+def probe_positions(pids):
+    path = OUT_V2 / "probe_positions.pqt"
+    columns = ["entry_x", "entry_y", "provenance"]
+    prior = OUT / "v2" / "decoding_bwm_probe_auc.pqt"
+    if path.exists():
+        positions = pd.read_parquet(path)
+    elif prior.exists():
+        positions = pd.read_parquet(prior).drop_duplicates("pid").set_index("pid")[columns]
+        positions = positions.dropna(subset=["entry_x", "entry_y"])
     else:
-        ep = cached.drop_duplicates("pid").set_index("pid")[["entry_x", "entry_y", "provenance"]]
-        d = pd.concat([d, cached[~cached.target.isin(BINARY)].drop(columns=ep.columns)],
-                      ignore_index=True)
-    d = d.join(ep, on="pid")
+        positions = pd.DataFrame(columns=columns)
+    missing = sorted(set(pids) - set(positions.index))
+    if missing:
+        new = entry_points(missing).reindex(missing)
+        positions = pd.concat([positions, new])
+        OUT_V2.mkdir(exist_ok=True)
+        positions.to_parquet(path)
+    return positions.reindex(pids)
+
+
+def decode_insertion(path, checkpoint_dir):
+    cache = checkpoint_dir / f"{path.stem}.pqt"
+    if not cache.exists():
+        session = load_session([path])
+        n = len(session["xyz"])
+        if n < N_PICK or len(session["choice"]) < MIN_TRIALS:
+            return []
+        with np.load(path) as z:
+            eid = str(z["eid"])
+        rows = all_score_rows(session, [np.arange(n)], [dict(pid=path.stem, session=eid)])
+        tmp = cache.with_suffix(".tmp")
+        pd.DataFrame(rows).to_parquet(tmp, index=False)
+        tmp.replace(cache)
+        return rows
+    return pd.read_parquet(cache).to_dict("records")
+
+
+def run(modality="bwm"):
+    warnings.filterwarnings("ignore")
+    files = sorted(feature_dir(modality).glob("*.npz"))
+    checkpoints = OUT_V2 / f"all_probe_{modality}"
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    res = []
+    for i, f in enumerate(files, start=1):
+        rows = decode_insertion(f, checkpoints)
+        res.extend(rows)
+        print(i, len(files), f.stem, len(rows), flush=True)
+    if not res:
+        raise ValueError(f"No eligible probe features for {modality} in {feature_dir(modality)}")
+    d = pd.DataFrame(res)
+    d = d.join(probe_positions(d.pid.unique().tolist()), on="pid")
     if d.entry_x.isna().all():
         raise ValueError(f"No Alyx insertion positions returned for {modality}")
     OUT_V2.mkdir(parents=True, exist_ok=True)
@@ -80,11 +101,11 @@ def run(modality="bwm", *, cached=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("modality", nargs="*", default=["bwm"])
+    parser.add_argument("modality", nargs="*", default=["bwm", STREAMLINE_MODALITY])
     args = parser.parse_args()
     for modality in args.modality:
-        if modality not in ("bwm", "bwm_d640", STREAMLINE_MODALITY):
+        if modality not in ("bwm", STREAMLINE_MODALITY):
             parser.error(f"unsupported BWM modality: {modality}")
         d = run(modality)
-        print(d.groupby("target")[["all", "n20"]].describe())
+        print(d.groupby("target")[["all"]].describe())
         print(d.drop_duplicates("pid").provenance.value_counts(dropna=False))

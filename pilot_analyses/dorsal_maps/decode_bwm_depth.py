@@ -40,7 +40,7 @@ def unit_layers(atlas_ids, regions, modality):
 
 def layer_units(modality):
     """Find units and their layer labels in sessions with enough usable trials."""
-    groups = session_files(modality)
+    groups = session_files(modality, report=True)
     excluded = excluded_sessions() if modality == "meso" else set()
     regions = BrainRegions()
     rows = []
