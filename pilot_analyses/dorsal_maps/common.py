@@ -367,16 +367,21 @@ def decode_wheel(X, y, seed=0, n_folds=5):
 # ---------------------------------------------------------------------------
 # atlas outline
 # ---------------------------------------------------------------------------
+def top_regions(atlas, mapping="Beryl"):
+    """Mapped region indices at the top of each atlas column."""
+    atlas.compute_surface()
+    ix, iy = np.meshgrid(np.arange(atlas.bc.nx), np.arange(atlas.bc.ny))
+    iz = atlas.bc.z2i(atlas.top)
+    inds = atlas._lookup_inds(np.stack((ix, iy, iz), axis=-1))
+    return atlas._get_mapping(mapping=mapping)[atlas.label.flat[inds]]
+
+
 def top_boundaries(atlas=None, mapping="Beryl"):
     """Boolean top-view boundary image of `mapping` regions and its extent in
     mm ([x0, x1, y0, y1]) for imshow(origin='lower')."""
     from iblatlas.atlas import AllenAtlas
     ba = atlas or AllenAtlas()
-    ba.compute_surface()
-    ix, iy = np.meshgrid(np.arange(ba.bc.nx), np.arange(ba.bc.ny))
-    iz = ba.bc.z2i(ba.top)
-    inds = ba._lookup_inds(np.stack((ix, iy, iz), axis=-1))
-    regions = ba._get_mapping(mapping=mapping)[ba.label.flat[inds]]
+    regions = top_regions(ba, mapping)
     bnd = ba.compute_boundaries(regions)
     bnd = np.where(np.isfinite(ba.top), bnd, 0)
     xs, ys = ba.bc.xscale * 1e3, ba.bc.yscale * 1e3

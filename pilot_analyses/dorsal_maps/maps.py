@@ -34,10 +34,10 @@ TARGET_LABEL = {"stim": "stimulus side", "choice": "choice", "feedback": "feedba
 _BND = None
 
 
-def outline(ax):
+def outline(ax, atlas=None):
     global _BND
     if _BND is None:
-        _BND = top_boundaries()
+        _BND = top_boundaries(atlas)
     bnd, xs, ys = _BND
     ax.imshow(np.ma.masked_where(bnd == 0, bnd), extent=[xs[0], xs[-1], ys[-1], ys[0]],
               origin="upper", cmap="Greys", vmin=0, vmax=1.6, interpolation="antialiased",

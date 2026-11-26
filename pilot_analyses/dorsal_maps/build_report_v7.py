@@ -35,6 +35,7 @@ FIGURES = {  # key in main.tex: output stem (path without suffix)
     "meso_fixed_200_regions": MATCHED / "meso_fixed_200_regions",
     "depth": MATCHED / "si_depth_profile",
     "depth_mos": MATCHED / "si_depth_mos_profile",
+    "mos_selection": MATCHED / "si_mos_selection",
     "depth_coverage": MATCHED / "si_depth_coverage",
     "layer_depth": MATCHED / "si_layer_depth",
     "rasters": WD2 / "fig1_rasters",

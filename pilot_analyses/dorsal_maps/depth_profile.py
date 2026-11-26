@@ -2,22 +2,28 @@
 
 Run decode_bwm_depth.py with and without --meso-reference to generate the
 decoder caches, then run python depth_profile.py to regenerate Figure 5.
+Use --selection-map to plot the spatial selection for posterior MOs.
 """
 import argparse
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from iblatlas.atlas import AllenAtlas
 from iblatlas.regions import BrainRegions
+from matplotlib.colors import ListedColormap, Normalize
+from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
-from common import ALPHA, OUT, VARIABLES
+from common import ALPHA, OUT, VARIABLES, bin_neurons, top_regions
 from decode_bwm_depth import (
     LAYERS, MOTOR, MOTOR_AP_LIMIT_MM, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
     cohort_stem, layer_units, score_path, unit_layers,
 )
-from decode_v2 import OUT_V2, TARGETS, apply_coverage
-from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
+from decode_probe import probe_positions
+from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, apply_coverage, excluded_sessions
+from maps import hexmap, outline, style_map
+from plotstyle import NATURE_DOUBLE_COL_IN, NATURE_ONEHALF_COL_IN, panel_label, save_with_caption, style_axes
 from sessions import load_session
 
 
@@ -217,6 +223,68 @@ def plot_matched_sessions(axes, bwm, layers, filename):
     return matched
 
 
+def mos_selection_map():
+    atlas = AllenAtlas()
+    top = top_regions(atlas)
+    xs, ys = atlas.bc.xscale * 1000, atlas.bc.yscale * 1000
+    mos = np.isin(atlas.regions.acronym[top], MOTOR) & np.isfinite(atlas.top)
+    posterior = mos & (ys[:, None] < MOTOR_AP_LIMIT_MM)
+
+    units = {}
+    for modality in ("meso", "bwm"):
+        table = pd.read_parquet(OUT_V2 / f"tuning_{modality}.pqt",
+                                columns=["session", "pid", "n_trials", "atlas_id", "x", "y", "z"])
+        layers = unit_layers(table.atlas_id.to_numpy(), atlas.regions, modality, MOTOR)
+        units[modality] = table.loc[layers.notna() & table.n_trials.ge(MIN_TRIALS)]
+    meso = units["meso"].loc[~units["meso"].session.isin(excluded_sessions())]
+    probes = probe_positions(units["bwm"].pid.unique())
+    if not np.isfinite(probes[["entry_x", "entry_y"]]).all().all():
+        raise ValueError("Missing insertion coordinates for MOs probes.")
+    included = probes.entry_y.lt(MOTOR_AP_LIMIT_MM)
+
+    fig, axes = plt.subplots(1, 2, figsize=(NATURE_ONEHALF_COL_IN, 3.05))
+    fig.subplots_adjust(left=0.11, right=0.98, bottom=0.23, top=0.87, wspace=0.12)
+    shade = "#c8dceb"
+    for col, (ax, title) in enumerate(zip(axes, ("Mesoscope MOs coverage", "BWM MOs probe entries"))):
+        ax.contourf(xs, ys, posterior, levels=[0.5, 1.5], colors=[shade], zorder=1)
+        outline(ax, atlas)
+        ax.axhline(MOTOR_AP_LIMIT_MM, color="0.25", lw=0.7, ls="--", zorder=4)
+        style_map(ax, 0, col, 1)
+        ax.set_ylim(-1.15, 3.55)
+        ax.set_xticks([0, 1.5, 3])
+        ax.set_yticks([0, MOTOR_AP_LIMIT_MM, 3])
+        ax.set_xlim(-0.2, 3.25)
+        ax.set_title(title)
+        panel_label(ax, "ab"[col], x=0.02, y=1.02)
+
+    keys = np.unique(bin_neurons(meso[["x", "y", "z"]].to_numpy(), size=0.05))
+    hexmap(axes[0], keys, np.ones(len(keys)), Normalize(0, 1), cmap=ListedColormap([MESO_COLOR]),
+           size=0.05, alpha=np.full(len(keys), 0.72)).set_zorder(4)
+    excluded, selected = (probes.loc[mask] for mask in (~included, included))
+    unselected_points = axes[1].scatter(excluded.entry_x.abs(), excluded.entry_y, s=14,
+                                        facecolors="none", edgecolors="0.4", linewidths=0.7, zorder=5,
+                                        label=f"Excluded ({len(excluded)})")
+    selected_points = axes[1].scatter(selected.entry_x.abs(), selected.entry_y, s=14,
+                                      color=BWM_COLOR, edgecolors="white", linewidths=0.3, zorder=6,
+                                      label=f"Selected ({len(selected)})")
+    fig.legend(handles=[Patch(facecolor=shade, label="Posterior MOs"), Patch(facecolor=MESO_COLOR, label="MOs ROI coverage"),
+                        selected_points, unselected_points], loc="lower center", ncol=4, frameon=False)
+    save_with_caption(
+        fig, OUT_V2 / "si_mos_selection", [
+            "Mesoscope MOs ROIs shown as occupied 0.1\\,mm hexagons. All MOs ROIs in eligible sessions "
+            "contribute to the mesoscope reference.",
+            "BWM entry points for probes with units in the MOs layers used in the layer analysis. "
+            f"Filled markers show the {len(selected)} probes selected by entry AP; open markers show the "
+            f"{len(excluded)} excluded probes. A probe can enter outside the shaded region and record MOs units "
+            "along its trajectory.",
+        ], "mos_selection",
+        intro=f"Dorsal view of posterior MOs (shaded), with hemispheres folded onto the right. "
+              f"The dashed line marks AP $={MOTOR_AP_LIMIT_MM:g}$\\,mm. BWM probes posterior to this line "
+              "meet the spatial criterion.",
+    )
+    plt.close(fig)
+
+
 def main(areas=REGIONS):
     is_motor = areas == MOTOR
     layers = MOTOR_LAYERS if is_motor else LAYERS
@@ -310,4 +378,9 @@ def main(areas=REGIONS):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", choices=REGION_OPTIONS, default="visual")
-    main(REGION_OPTIONS[parser.parse_args().region])
+    parser.add_argument("--selection-map", action="store_true", help="Build the posterior MOs selection map.")
+    args = parser.parse_args()
+    if args.selection_map:
+        mos_selection_map()
+    else:
+        main(REGION_OPTIONS[args.region])
