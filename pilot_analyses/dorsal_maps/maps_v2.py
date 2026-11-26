@@ -5,8 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.cm import ScalarMappable
-from matplotlib.colors import LogNorm, Normalize, SymLogNorm
-from matplotlib.ticker import LogLocator
+from matplotlib.colors import BoundaryNorm, LogNorm, Normalize
+from matplotlib.ticker import LogLocator, MaxNLocator
 
 from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
 from controls2 import SUBJ, opacity
@@ -146,11 +146,13 @@ def coverage_figure(cohorts):
     tables, probes = coverage_tables(cohorts)
     metrics = ("animals", "sessions", "units")
     pooled = pd.concat(tables.values())
-    norms = [Normalize(1, max(2, pooled.animals.max())),
+    animal_cap = 15
+    norms = [BoundaryNorm(np.arange(0.5, animal_cap + 1), animal_cap, clip=True),
              LogNorm(1, max(2, pooled.sessions.max())),
              LogNorm(1, max(2, pooled.units.max()))]
-    probe_norm = SymLogNorm(linthresh=1, vmin=0, vmax=probes.all_depths.max())
-    cmaps = ("rainbow", "Blues", "Reds")
+    depth_norm = Normalize(0, probes[["superficial", "deep"]].max().max())
+    probe_norms = (Normalize(0, probes.all_depths.max()), depth_norm, depth_norm)
+    cmaps = (plt.get_cmap("rainbow", animal_cap), "Blues", "Reds")
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 6.65))
     grid = fig.add_gridspec(5, 3, height_ratios=(1, 1, 0.065, 1, 0.065),
                            left=0.15, right=0.96, bottom=0.075, top=0.95, hspace=0.41, wspace=0.22)
@@ -166,7 +168,7 @@ def coverage_figure(cohorts):
             else:
                 field = ("all_depths", "superficial", "deep")[col]
                 points = probes.sort_values(field)
-                ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norm,
+                ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norms[col],
                            cmap=cmaps[-1], s=4, alpha=0.65, edgecolors="0.2", linewidths=0.2, zorder=4)
                 ax.set_title(("All depths", f"Superficial (≤{MAX_DEPTH_PCT}%)",
                               f"Deep (>{MAX_DEPTH_PCT}%)")[col])
@@ -180,16 +182,16 @@ def coverage_figure(cohorts):
 
     for col, (norm, label, ticks) in enumerate(zip(
         norms, ("animals per bin", "sessions per bin", "units per bin"),
-        ([1, *range(5, pooled.animals.max() + 1, 5)], LogLocator(), LogLocator()),
+        ([1, 3, 6, 9, 12, animal_cap], LogLocator(), LogLocator()),
     )):
         cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmaps[col]), cax=fig.add_subplot(grid[2, col]),
                             orientation="horizontal", ticks=ticks, format="%g", label=label)
         cbar.ax.xaxis.set_label_position("top")
         cbar.minorticks_off()
-    probe_ticks = [tick for tick in (0, 1, 10, 100, 1000) if tick <= probe_norm.vmax]
-    cbar = fig.colorbar(ScalarMappable(norm=probe_norm, cmap=cmaps[-1]), cax=fig.add_subplot(grid[4, :]),
-                        orientation="horizontal", ticks=probe_ticks, format="%g", label="units per probe")
-    cbar.minorticks_off()
+        if col == 0:
+            cbar.set_ticks(ticks, labels=["1", "3", "6", "9", "12", f"{animal_cap}+"])
+        fig.colorbar(ScalarMappable(norm=probe_norms[col], cmap=cmaps[-1]), cax=fig.add_subplot(grid[4, col]),
+                     orientation="horizontal", ticks=MaxNLocator(nbins=4, integer=True), label="units per probe")
 
     intro = (
         f"Recording coverage for sessions with at least {MIN_TRIALS} trials. "
@@ -198,7 +200,8 @@ def coverage_figure(cohorts):
         "The bottom row shows counts at BWM probe entry points. The superficial group includes the "
         f"{MAX_DEPTH_PCT}\\,\\% boundary. Units without a registered depth count only in the all-depths panel. "
         "Hemispheres are folded onto the right. Session and neuron count scales for the hexagons are logarithmic. "
-        "The common probe scale is logarithmic above one and shows zero counts."
+        f"Animal colors are discrete, with one color for {animal_cap} or more animals. "
+        "Probe counts use linear scales, with matching limits for superficial and deep panels."
     )
     captions = ["Mesoscope animals.", "Mesoscope sessions.", "Mesoscope neuron counts.",
                 "BWM animals.", "BWM sessions.", "BWM neuron counts.",
