@@ -7,8 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from common import bin_neurons, feature_dir
-from decode_v2 import BINARY, OUT_V2, REPORT_HEX_SIZE, TARGETS, WHEEL, ridge
+from common import MIN_NEURONS, bin_neurons, feature_dir
+from decode_v2 import BINARY, OUT_V2, REPORT_HEX_SIZE, TARGETS, WHEEL, ridge, valid_pools
 from gpu_decode import decode_binary
 from maps import map_grid
 from maps_v2 import CHANCE, REPORT_CMAP, TITLE, SUBJ, load_matched_modality, opacity, score_norm
@@ -21,6 +21,7 @@ from sessions import load_session
 COUNTS = (5, 20, 50)
 OUTPUT = OUT_V2 / "pca_meso_maps"
 LIMIT = max(COUNTS)
+ALL = "all"
 
 
 def local_projection(epoch, owner, task, wheel):
@@ -102,36 +103,86 @@ def score_session(session, eligible, cache, basis_scope):
     return rows
 
 
+def refit_full_decoders(session, keys):
+    s = load_session([feature_dir("meso") / f"{session}.npz"])
+    with np.load(WHOLE_MESO_CACHE / "meso" / f"{session}.npz") as z:
+        ids, report_ids = z["trial_ids"], z["report_trials"]
+    vetted = {**s, "X_task": s["X_task"][:, ids], "X_wheel": s["X_wheel"][:, ids], "wheel_y": s["wheel_y"][ids]}
+    hexes = bin_neurons(s["xyz"], size=REPORT_HEX_SIZE)
+    labels = (s["stim_left"], (s["choice"] == 1).astype(int), s["reward"], s["wheel_y"], s["wheel_y"])
+    rows = []
+    for i, (target, y) in enumerate(zip(TARGETS, labels)):
+        locations = keys.loc[keys.target.eq(target), "hex"].tolist()
+        binary = target in BINARY
+        pools = valid_pools(vetted, [np.flatnonzero(hexes == loc) for loc in locations], target)
+        kept = [(loc, pool) for loc, pool in zip(locations, pools) if len(pool) >= MIN_NEURONS]
+        if not kept:
+            continue
+        locations, pools = zip(*kept)
+        folds = retained_folds(y, report_ids, ids, binary)
+        if binary:
+            scores = decode_binary(vetted["X_task"][:, :, i].T, list(pools), y[ids], folds=folds, roc_auc=True)
+        else:
+            mode = "speed" if target == "wheel" else "residual"
+            scores = ridge.decode(vetted["X_wheel"].transpose(1, 2, 0), list(pools), y[ids], target=mode,
+                                  folds=folds, **WHEEL)
+        rows.extend(dict(session=session, hex=loc, target=target, score=value)
+                    for loc, value in zip(locations, scores) if np.isfinite(value))
+    return rows
+
+
+def matched_full_scores(scores):
+    index = ["target", "session", "hex"]
+    observations = scores.drop_duplicates(index)[index + ["trials"]]
+    report, _ = load_matched_modality("meso")
+    full = observations.merge(report[index + ["all", "n_trials"]], on=index, validate="one_to_one")
+    if len(full) != len(observations):
+        raise ValueError("Missing full decoder scores for matched observations.")
+    same_trials = full.trials.eq(full.n_trials)
+    rows = []
+    for session, keys in full.loc[~same_trials].groupby("session"):
+        rows.extend(refit_full_decoders(session, keys))
+        print(session, "matched all-neuron scores refit", flush=True)
+    cached = full.loc[same_trials, index + ["all"]].rename(columns={"all": "score"})
+    return pd.concat([cached, pd.DataFrame(rows)], ignore_index=True)
+
+
 def render(scores, sessions, basis_scope, *, preview=False):
     index = ["target", "session", "hex"]
     shared = scores.groupby(index).k.nunique().eq(len(COUNTS))
     keep = pd.MultiIndex.from_frame(scores[index]).isin(shared[shared].index)
     scores = scores.loc[keep].copy()
+    full = matched_full_scores(scores)
+    matched = pd.MultiIndex.from_frame(full[index])
+    scores = scores.loc[pd.MultiIndex.from_frame(scores[index]).isin(matched)]
     if set(scores.target) != set(TARGETS):
         raise ValueError("The matched PCA maps need coverage for every target.")
     coverage = scores.groupby("target").agg(sessions=("session", "nunique"), bins=("hex", "nunique"))
     coverage["session_bins"] = scores.drop_duplicates(index).groupby("target").size()
     name = "pca_meso_maps_preview" if preview else "pca_meso_maps"
     scores.to_parquet(OUTPUT / f"{name}_scores.pqt", index=False)
+    full.to_parquet(OUTPUT / f"{name}_all_neurons.pqt", index=False)
     coverage.to_csv(OUTPUT / f"{name}_coverage.csv")
     panels = {}
-    for k in COUNTS:
+    rows = {k: scores.loc[scores.k.eq(k)] for k in COUNTS}
+    rows[ALL] = full
+    for k, table in rows.items():
         panels[k] = []
         for target in TARGETS:
-            rows = scores.loc[scores.k.eq(k) & scores.target.eq(target)]
-            marks = rows.assign(mouse=rows.session.map(SUBJ)).groupby("hex").agg(
+            subset = table.loc[table.target.eq(target)]
+            marks = subset.assign(mouse=subset.session.map(SUBJ)).groupby("hex").agg(
                 score=("score", "mean"), animals=("mouse", "nunique"))
             panels[k].append((marks.index, marks.score.to_numpy(), opacity(marks.animals)))
-    norms = [score_norm([panels[k][i][1] for k in COUNTS], CHANCE[t]) for i, t in enumerate(TARGETS)]
+    norms = [score_norm([panels[k][i][1] for k in rows], CHANCE[t]) for i, t in enumerate(TARGETS)]
     scope = ("PCA was fit independently for each session and hexagon." if basis_scope == "hex" else
              "One PCA basis was fit across all valid neurons per session. Each decoder used the contribution "
              "of that hexagon's neurons to the shared components.")
     captions = [TITLE[t].replace("\n", " ") + "." for t in TARGETS]
     intro = (
-        f"Mesoscope decoding with 5, 20 or 50 principal components in 0.5\\,mm hexagons. {scope} "
+        f"Mesoscope decoding with 5, 20 or 50 principal components or all neurons in 0.5\\,mm hexagons. {scope} "
         "PCA used all vetted trial epochs, including neural activity from the decoder test trials. "
-        "Decoder fits and regularization used training trials only. All rows use the same session--hexagon "
-        "pairs per target, requiring support for 50 components. Colors start at chance and share limits per "
+        "Decoder fits and regularization used training trials only. All four rows use the same vetted trials "
+        "and session--hexagon pairs per target, requiring support for 50 components. Colors start at chance and share limits per "
         "target. Opacity reaches full at four animals. Hemispheres were folded onto the right. "
         f"The maps show {scores.session.nunique()} mesoscope sessions with valid scores "
         f"from {sessions} processed sessions."
@@ -139,7 +190,8 @@ def render(scores, sessions, basis_scope, *, preview=False):
     if preview:
         intro = "Partial-cohort preview. " + intro
     map_grid(panels, [TITLE[t] for t in TARGETS], ["ROC-AUC"] * 3 + ["$R^2$"] * 2, norms, name, captions,
-             name, intro, rows=COUNTS, row_names={k: f"{k} PCs" for k in COUNTS}, size=REPORT_HEX_SIZE,
+             name, intro, rows=tuple(rows), row_names={**{k: f"{k} PCs" for k in COUNTS}, ALL: "All neurons"},
+             size=REPORT_HEX_SIZE,
              out_dir=OUTPUT, cmap=plt.get_cmap(REPORT_CMAP), cbar_format="%.2f",
              cbar_ticks=[np.linspace(n.vmin, n.vmax, 3) for n in norms])
 
