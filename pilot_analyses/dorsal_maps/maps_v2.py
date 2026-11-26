@@ -126,14 +126,12 @@ def tuning_observations(cohorts):
 def coverage_tables(cohorts):
     """Pool recorded units in atlas hexagons and count BWM units by insertion."""
     tables = {}
-    hex_area_um2 = (3 * np.sqrt(3) / 2) * (REPORT_HEX_SIZE * 1000)**2
     for modality in ("meso", "bwm"):
         data = cohorts[modality]
         units = data.loc[data.n_trials.ge(MIN_TRIALS)]
         keys = bin_neurons(units[["x", "y", "z"]].to_numpy(), size=REPORT_HEX_SIZE)
-        counts = units.assign(hex=keys, mouse=units.session.map(SUBJ)).groupby("hex").agg(
+        tables[modality] = units.assign(hex=keys, mouse=units.session.map(SUBJ)).groupby("hex").agg(
             animals=("mouse", "nunique"), sessions=("session", "nunique"), units=("session", "size"))
-        tables[modality] = counts.assign(density=100 * counts.units / hex_area_um2)
 
     bwm = cohorts["bwm"]
     bwm = bwm.loc[bwm.n_trials.ge(MIN_TRIALS)]
@@ -146,13 +144,13 @@ def coverage_tables(cohorts):
 
 def coverage_figure(cohorts):
     tables, probes = coverage_tables(cohorts)
-    metrics = ("animals", "sessions", "density")
+    metrics = ("animals", "sessions", "units")
     pooled = pd.concat(tables.values())
     norms = [Normalize(1, max(2, pooled.animals.max())),
              LogNorm(1, max(2, pooled.sessions.max())),
-             LogNorm(pooled.density.min(), max(pooled.density.max(), 2 * pooled.density.min()))]
+             LogNorm(1, max(2, pooled.units.max()))]
     probe_norm = SymLogNorm(linthresh=1, vmin=0, vmax=probes.all_depths.max())
-    cmap = plt.get_cmap("viridis")
+    cmap = plt.get_cmap("Blues")
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 6.65))
     grid = fig.add_gridspec(5, 3, height_ratios=(1, 1, 0.065, 1, 0.065),
                            left=0.15, right=0.96, bottom=0.075, top=0.95, hspace=0.41, wspace=0.22)
@@ -164,12 +162,12 @@ def coverage_figure(cohorts):
                 table = tables["meso" if row == 0 else "bwm"]
                 hexmap(ax, table.index, table[metric], norms[col], cmap=cmap, size=REPORT_HEX_SIZE)
                 if row == 0:
-                    ax.set_title(("Unique animals", "Unique sessions", "Neuron density")[col])
+                    ax.set_title(("Unique animals", "Unique sessions", "Total neurons")[col])
             else:
                 field = ("all_depths", "superficial", "deep")[col]
                 points = probes.sort_values(field)
                 ax.scatter(points.entry_x.abs(), points.entry_y, c=points[field], norm=probe_norm,
-                           cmap=cmap, s=16, edgecolors="0.2", linewidths=0.2, zorder=4)
+                           cmap=cmap, s=8, alpha=0.65, edgecolors="0.2", linewidths=0.2, zorder=4)
                 ax.set_title(("All depths", f"Superficial (≤{MAX_DEPTH_PCT}%)",
                               f"Deep (>{MAX_DEPTH_PCT}%)")[col])
             outline(ax)
@@ -181,7 +179,7 @@ def coverage_figure(cohorts):
                          rotation=90, ha="center", va="center", fontweight="bold")
 
     for col, (norm, label, ticks) in enumerate(zip(
-        norms, ("animals per bin", "sessions per bin", r"units / 100 $\mu$m$^2$"),
+        norms, ("animals per bin", "sessions per bin", "units per bin"),
         ([1, *range(5, pooled.animals.max() + 1, 5)], LogLocator(), LogLocator()),
     )):
         cbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=fig.add_subplot(grid[2, col]),
@@ -196,14 +194,14 @@ def coverage_figure(cohorts):
     intro = (
         f"Recording coverage for sessions with at least {MIN_TRIALS} trials. "
         "The top two rows bin atlas neuron coordinates in 0.5\\,mm hexagons (vertex to vertex). "
-        "Neuron density is the pooled count across recordings divided by the plotted hexagon area. "
+        "Neuron counts are pooled across recordings. "
         "The bottom row shows counts at BWM probe entry points. The superficial group includes the "
         f"{MAX_DEPTH_PCT}\\,\\% boundary. Units without a registered depth count only in the all-depths panel. "
-        "Hemispheres are folded onto the right. Session and density scales are logarithmic. "
+        "Hemispheres are folded onto the right. Session and neuron count scales for the hexagons are logarithmic. "
         "The common probe scale is logarithmic above one and shows zero counts."
     )
-    captions = ["Mesoscope animals.", "Mesoscope sessions.", "Mesoscope neuron density.",
-                "BWM animals.", "BWM sessions.", "BWM neuron density.",
+    captions = ["Mesoscope animals.", "Mesoscope sessions.", "Mesoscope neuron counts.",
+                "BWM animals.", "BWM sessions.", "BWM neuron counts.",
                 "All cortical units per probe.", "Superficial units per probe.", "Deep units per probe."]
     save_with_caption(fig, OUT_V2 / "v2_counts", captions, "v2_counts", intro=intro)
     plt.close(fig)
