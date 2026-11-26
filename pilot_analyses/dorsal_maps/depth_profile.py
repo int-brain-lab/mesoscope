@@ -1,4 +1,4 @@
-"""Plot VISa/VISam or MOs tuning and fixed-size decoding by registered cortical layer.
+"""Plot VISa/VISam or posterior MOs tuning and fixed-size decoding by registered cortical layer.
 
 Run decode_bwm_depth.py with and without --meso-reference to generate the
 decoder caches, then run python depth_profile.py to regenerate Figure 5.
@@ -13,8 +13,8 @@ from matplotlib.ticker import MaxNLocator
 
 from common import ALPHA, OUT, VARIABLES
 from decode_bwm_depth import (
-    LAYERS, MOTOR, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
-    layer_units, score_path, unit_layers,
+    LAYERS, MOTOR, MOTOR_AP_LIMIT_MM, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
+    cohort_stem, layer_units, score_path, unit_layers,
 )
 from decode_v2 import OUT_V2, TARGETS, apply_coverage
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
@@ -188,7 +188,7 @@ def load_data(areas):
             region = " --region mos" if areas == MOTOR else ""
             raise ValueError(f"Decoder settings changed. Run python decode_bwm_depth.py{region}{args}.")
     cohorts = {m: layer_units(m, areas) for m in ("bwm", "meso")}
-    wheel_cache = OUT_V2 / f"report_v7_{'_'.join(areas)}_layer_wheel.pqt"
+    wheel_cache = OUT_V2 / f"report_v7_{cohort_stem(areas)}_layer_wheel.pqt"
     if wheel_cache.exists():
         wheel = pd.read_parquet(wheel_cache)
     else:
@@ -221,7 +221,7 @@ def main(areas=REGIONS):
     is_motor = areas == MOTOR
     layers = MOTOR_LAYERS if is_motor else LAYERS
     stem = "si_depth_mos" if is_motor else "si_depth"
-    region_label = "Beryl MOs" if is_motor else "pooled Beryl VISa and VISam"
+    region_label = "posterior MOs" if is_motor else "pooled Beryl VISa and VISam"
     layer_count = "three" if is_motor else "four"
     animals = pd.read_csv(OUT / "session_subjects.csv").set_index("session").subject
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 5.5), layout="constrained")
@@ -295,7 +295,11 @@ def main(areas=REGIONS):
     intro = (f"Tuning and decoding by cortical layer for {region_label}. "
              "BWM layers use the registered Allen CCF labels and pool L6a with L6b. ")
     if is_motor:
-        intro += "MOs is agranular, so the analysis uses L2/3, L5 and L6. "
+        intro += (
+            f"BWM includes Beryl MOs units from probes with entry AP $<{MOTOR_AP_LIMIT_MM:g}$\\,mm "
+            "to approximate mesoscope coverage. The mesoscope reference uses all recorded MOs ROIs. "
+            "The analysis uses L2/3, L5 and L6. "
+        )
     intro += ("Mesoscope ROIs are assigned to L2/3 (green diamonds). "
               "Vertical whiskers show 95\\,\\% confidence intervals from resampling mice.")
     label = "v2_depth_mos" if is_motor else "v2_depth_profile"

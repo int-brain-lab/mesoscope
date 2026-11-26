@@ -1,4 +1,4 @@
-"""Refit fixed-size VISa/VISam or MOs decoders by registered cortical layer.
+"""Refit fixed-size VISa/VISam or posterior MOs decoders by registered cortical layer.
 
 Run python decode_bwm_depth.py to cache one draw-averaged row per eligible BWM
 session and layer. Add --meso-reference to fit the pooled mesoscope scores.
@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from iblatlas.regions import BrainRegions
 
+from decode_probe import probe_positions
 from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, apply_coverage, decode_sets, excluded_sessions
 from sessions import load_session, session_files
 
@@ -18,14 +19,19 @@ N_UNITS = 10
 N_DRAWS = 5
 REGIONS = ("VISa", "VISam")
 MOTOR = ("MOs",)
+MOTOR_AP_LIMIT_MM = 2.0
 REGION_OPTIONS = {"visual": REGIONS, "mos": MOTOR}
 LAYERS = ("L2/3", "L4", "L5", "L6")
 MOTOR_LAYERS = ("L2/3", "L5", "L6")
 LAYER_SUFFIXES = {"2/3": "L2/3", "4": "L4", "5": "L5", "6a": "L6", "6b": "L6"}
 
 
+def cohort_stem(areas):
+    return "posterior_MOs" if areas == MOTOR else "_".join(areas)
+
+
 def score_path(modality, areas):
-    stem = "_".join(areas)
+    stem = "_".join(areas) if modality == "meso" else cohort_stem(areas)
     name = "reference" if modality == "meso" else "scores"
     return OUT_V2 / f"report_v7_{modality}_{stem}_layer_n{N_UNITS}_{name}.pqt"
 
@@ -47,6 +53,7 @@ def layer_units(modality, areas=REGIONS):
     groups = session_files(modality, report=True)
     excluded = excluded_sessions() if modality == "meso" else set()
     regions = BrainRegions()
+    restrict_probes = modality == "bwm" and areas == MOTOR
     rows = []
     for sid, paths in groups.items():
         if sid in excluded:
@@ -59,17 +66,27 @@ def layer_units(modality, areas=REGIONS):
                 layers = unit_layers(z["atlas_id"], regions, modality, areas)
                 keep = np.flatnonzero(layers.notna())
                 if keep.size:
-                    session_units.append(pd.DataFrame({
+                    units = pd.DataFrame({
                         "session": sid, "unit": offset + keep, "layer": layers.iloc[keep].to_numpy()
-                    }))
+                    })
+                    if restrict_probes:
+                        units["pid"] = path.stem
+                    session_units.append(units)
                 offset += len(layers)
         if len(n_trials) != 1:
             raise ValueError(f"Trial counts differ across probes in {sid}.")
         if n_trials.pop() >= MIN_TRIALS:
             rows.extend(session_units)
-    if not rows:
-        raise ValueError(f"No eligible {modality} features in {' and '.join(areas)}.")
-    return groups, pd.concat(rows, ignore_index=True)
+    if rows:
+        units = pd.concat(rows, ignore_index=True)
+        if restrict_probes:
+            entries = probe_positions(units.pid.unique()).entry_y
+            if not np.isfinite(entries).all():
+                raise ValueError("Missing AP insertion coordinates for MOs probes.")
+            units = units.loc[units.pid.map(entries).lt(MOTOR_AP_LIMIT_MM)].drop(columns="pid")
+        if not units.empty:
+            return groups, units
+    raise ValueError(f"No eligible {modality} features in {cohort_stem(areas)}.")
 
 
 def fit_session(sid, session, pools):

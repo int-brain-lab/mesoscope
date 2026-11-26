@@ -111,8 +111,9 @@ VISam and fits 10-unit decoders by registered layer. Mesoscope ROIs are
 assigned to L2/3 in that plot. The bottom row shows individual BWM results
 for sessions with at least 10 units in every layer.
 
-Figure 6 repeats the same analysis for Beryl MOs across L2/3, L5 and pooled
-L6. To rebuild the MOs figure from the matched feature caches, run:
+Figure 6 repeats the same analysis for posterior MOs across L2/3, L5 and pooled
+L6. It selects BWM probes with entry AP below 2 mm and uses the full mesoscope
+MOs reference. To rebuild the figure from the matched feature caches, run:
 
 ```sh
 python decode_bwm_depth.py --region mos
