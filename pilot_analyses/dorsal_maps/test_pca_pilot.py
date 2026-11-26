@@ -7,6 +7,8 @@ from unittest.mock import patch
 import numpy as np
 from sklearn.linear_model import LogisticRegression, Ridge
 
+from common import bin_neurons
+from decode_v2 import REPORT_HEX_SIZE
 from pca_pilot import fit_basis, fold_scores, outer_folds, overlaps, ridge_predictions
 from pca_meso_maps import retained_folds, spatial_pc_features
 from pca_timecourses import covered_trial_ids, epoch_intervals, trial_geometry
@@ -104,6 +106,22 @@ class TestPcaPilot(unittest.TestCase):
         folds = retained_folds(y, trial_ids, keep, True)
         for (_, actual), (_, report) in zip(folds, outer_folds(y, True)):
             np.testing.assert_array_equal(keep[actual], report[report != 5])
+
+    def test_shared_component_contributions_add_to_whole_session_projection(self):
+        rng = np.random.default_rng(24)
+        n, p = 24, 55
+        xyz = np.repeat([[0, 0, 0], [1.5, 0, 0]], p, axis=0)
+        task = rng.normal(size=(2*p, n, 3)).astype(np.float32)
+        wheel = rng.normal(size=(2*p, n, 6)).astype(np.float32)
+        epochs = rng.normal(size=(3*n, 2*p)).astype(np.float32)
+        owners = np.repeat(np.arange(n), 3)
+        locations = np.unique(bin_neurons(xyz, size=REPORT_HEX_SIZE))
+        parts = spatial_pc_features(dict(xyz=xyz, X_task=task, X_wheel=wheel),
+                                    epochs, owners, np.arange(n), locations, "session")
+        ids, mean, scale, basis, _ = full_session_basis(epochs, owners, task, wheel, max_components=50)
+        for i, array in enumerate((task, wheel)):
+            expected = ((array[ids].transpose(1, 2, 0) - mean) / scale) @ basis
+            np.testing.assert_allclose(sum(part[i] for part in parts.values()), expected, atol=3e-6)
 
     def test_held_out_samples_leave_basis_and_selection_unchanged(self):
         rng = np.random.default_rng(8)

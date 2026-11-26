@@ -22,6 +22,9 @@ COUNTS = (5, 20, 50)
 OUTPUT = OUT_V2 / "pca_meso_maps"
 LIMIT = max(COUNTS)
 ALL = "all"
+LOCAL_STEM = "pca_meso_maps"
+SHARED_STEM = "pca_meso_shared_basis"
+KEYS = ["target", "session", "hex"]
 
 
 def local_projection(epoch, owner, task, wheel):
@@ -51,7 +54,7 @@ def spatial_pc_features(s, epoch, owner, trial_ids, locations, basis_scope):
                 result = local_projection(epoch[:, mask], owner, task[mask], wheel[mask])
             else:
                 mask = hexes[ids] == loc
-                if mask.sum() < LIMIT or np.linalg.matrix_rank(basis[mask]) < LIMIT:
+                if mask.sum() < LIMIT:
                     continue
                 result = project(task, wheel, ids[mask], means[mask], scale[mask], basis[mask])
             features[loc] = result
@@ -132,7 +135,7 @@ def refit_full_decoders(session, keys):
 
 
 def matched_full_scores(scores):
-    index = ["target", "session", "hex"]
+    index = KEYS
     observations = scores.drop_duplicates(index)[index + ["trials"]]
     report, _ = load_matched_modality("meso")
     full = observations.merge(report[index + ["all", "n_trials"]], on=index, validate="one_to_one")
@@ -147,22 +150,7 @@ def matched_full_scores(scores):
     return pd.concat([cached, pd.DataFrame(rows)], ignore_index=True)
 
 
-def render(scores, sessions, basis_scope, *, preview=False):
-    index = ["target", "session", "hex"]
-    shared = scores.groupby(index).k.nunique().eq(len(COUNTS))
-    keep = pd.MultiIndex.from_frame(scores[index]).isin(shared[shared].index)
-    scores = scores.loc[keep].copy()
-    full = matched_full_scores(scores)
-    matched = pd.MultiIndex.from_frame(full[index])
-    scores = scores.loc[pd.MultiIndex.from_frame(scores[index]).isin(matched)]
-    if set(scores.target) != set(TARGETS):
-        raise ValueError("The matched PCA maps need coverage for every target.")
-    coverage = scores.groupby("target").agg(sessions=("session", "nunique"), bins=("hex", "nunique"))
-    coverage["session_bins"] = scores.drop_duplicates(index).groupby("target").size()
-    name = "pca_meso_maps_preview" if preview else "pca_meso_maps"
-    scores.to_parquet(OUTPUT / f"{name}_scores.pqt", index=False)
-    full.to_parquet(OUTPUT / f"{name}_all_neurons.pqt", index=False)
-    coverage.to_csv(OUTPUT / f"{name}_coverage.csv")
+def aggregate_panels(scores, full):
     panels = {}
     rows = {k: scores.loc[scores.k.eq(k)] for k in COUNTS}
     rows[ALL] = full
@@ -173,7 +161,40 @@ def render(scores, sessions, basis_scope, *, preview=False):
             marks = subset.assign(mouse=subset.session.map(SUBJ)).groupby("hex").agg(
                 score=("score", "mean"), animals=("mouse", "nunique"))
             panels[k].append((marks.index, marks.score.to_numpy(), opacity(marks.animals)))
-    norms = [score_norm([panels[k][i][1] for k in rows], CHANCE[t]) for i, t in enumerate(TARGETS)]
+    return panels
+
+
+def render(scores, sessions, basis_scope, *, preview=False):
+    shared = scores.groupby(KEYS).k.nunique().eq(len(COUNTS))
+    keep = pd.MultiIndex.from_frame(scores[KEYS]).isin(shared[shared].index)
+    scores = scores.loc[keep].copy()
+    if basis_scope == "session":
+        reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt")
+        full_reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_all_neurons.pqt")
+        cols = KEYS + ["k", "trials"]
+        scores = scores.merge(reference[cols], on=cols, validate="one_to_one")
+        if not preview and len(scores) != len(reference):
+            raise ValueError(f"Missing {len(reference) - len(scores)} shared-basis scores from the S9 cohort.")
+        full = full_reference.merge(scores[KEYS].drop_duplicates(), on=KEYS, validate="one_to_one")
+        scale_panels = aggregate_panels(reference, full_reference)
+    else:
+        full = matched_full_scores(scores)
+        matched = pd.MultiIndex.from_frame(full[KEYS])
+        scores = scores.loc[pd.MultiIndex.from_frame(scores[KEYS]).isin(matched)]
+        scale_panels = None
+    if set(scores.target) != set(TARGETS):
+        raise ValueError("The matched PCA maps need coverage for every target.")
+    coverage = scores.groupby("target").agg(sessions=("session", "nunique"), bins=("hex", "nunique"))
+    coverage["session_bins"] = scores.drop_duplicates(KEYS).groupby("target").size()
+    name = LOCAL_STEM if basis_scope == "hex" else SHARED_STEM
+    if preview:
+        name += "_preview"
+    scores.to_parquet(OUTPUT / f"{name}_scores.pqt", index=False)
+    full.to_parquet(OUTPUT / f"{name}_all_neurons.pqt", index=False)
+    coverage.to_csv(OUTPUT / f"{name}_coverage.csv")
+    panels = aggregate_panels(scores, full)
+    limits = panels if scale_panels is None else scale_panels
+    norms = [score_norm([limits[k][i][1] for k in limits], CHANCE[t]) for i, t in enumerate(TARGETS)]
     scope = ("PCA was fit independently for each session and hexagon." if basis_scope == "hex" else
              "One PCA basis was fit across all valid neurons per session. Each decoder used the contribution "
              "of that hexagon's neurons to the shared components.")
@@ -189,8 +210,10 @@ def render(scores, sessions, basis_scope, *, preview=False):
     )
     if preview:
         intro = "Partial-cohort preview. " + intro
+    if basis_scope == "session":
+        intro += " The color limits and all-neuron reference match the local-basis maps in Fig.~S9."
     map_grid(panels, [TITLE[t] for t in TARGETS], ["ROC-AUC"] * 3 + ["$R^2$"] * 2, norms, name, captions,
-             name, intro, rows=tuple(rows), row_names={**{k: f"{k} PCs" for k in COUNTS}, ALL: "All neurons"},
+             name, intro, rows=tuple(panels), row_names={**{k: f"{k} PCs" for k in COUNTS}, ALL: "All neurons"},
              size=REPORT_HEX_SIZE,
              out_dir=OUTPUT, cmap=plt.get_cmap(REPORT_CMAP), cbar_format="%.2f",
              cbar_ticks=[np.linspace(n.vmin, n.vmax, 3) for n in norms])
@@ -206,7 +229,11 @@ def main():
     args = parser.parse_args()
     full, _ = load_matched_modality("meso")
     sessions = sorted(full.session.unique())
-    eligible = dict(tuple(full.loc[full.n_neurons.ge(LIMIT)].groupby("session")))
+    if args.basis == "session":
+        eligible = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt", columns=KEYS).drop_duplicates()
+    else:
+        eligible = full.loc[full.n_neurons.ge(LIMIT)]
+    eligible = dict(tuple(eligible.groupby("session")))
     checkpoints = OUTPUT / f"checkpoints_{args.basis}"
     checkpoints.mkdir(parents=True, exist_ok=True)
     while True:

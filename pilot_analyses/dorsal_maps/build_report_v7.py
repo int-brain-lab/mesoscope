@@ -37,6 +37,7 @@ FIGURES = {  # key in main.tex: output stem (path without suffix)
     "depth_mos": MATCHED / "si_depth_mos_profile",
     "mos_selection": MATCHED / "si_mos_selection",
     "pca_meso_maps": MATCHED / "pca_meso_maps" / "pca_meso_maps",
+    "pca_meso_shared_basis": MATCHED / "pca_meso_maps" / "pca_meso_shared_basis",
     "depth_coverage": MATCHED / "si_depth_coverage",
     "layer_depth": MATCHED / "si_layer_depth",
     "rasters": WD2 / "fig1_rasters",
@@ -44,6 +45,7 @@ FIGURES = {  # key in main.tex: output stem (path without suffix)
     "population": MATCHED / "fig3_population",
 }
 WHEEL_FIGURES = {"rasters", "checks"}
+OPTIONAL_FIGURES = {"pca_meso_maps", "pca_meso_shared_basis"}
 
 
 def caption_of(stem):
@@ -68,7 +70,8 @@ def build(decoding_only=False, figures=None):
     fig_dir = REPORT / "figures"
     keys = ("decoding_all", "decoding_top10") if decoding_only else (
         figures or [key for key in FIGURES if key not in WHEEL_FIGURES
-                    and (key != "pca_meso_maps" or (FIGURES[key].parent / "pca_meso_maps_panels.pdf").is_file())]
+                    and (key not in OPTIONAL_FIGURES
+                         or FIGURES[key].with_name(f"{FIGURES[key].name}_panels.pdf").is_file())]
     )
     with TemporaryDirectory(prefix="report-v7-") as tmp:
         stage = Path(tmp)

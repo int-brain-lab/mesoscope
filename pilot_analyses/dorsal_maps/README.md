@@ -138,6 +138,11 @@ and coverage to `output/v7_matched/pca_meso_maps/`. The Subjects share is
 read-only, and ONE supplies recordings that are missing or fail validation on
 the share. Include the completed figure in the report with
 `python build_report_v7.py --figure pca_meso_maps`.
+Once the local-basis maps are ready, run
+`python pca_meso_maps.py --basis session` to generate the separate
+shared-basis supplement with the same observations, color limits, and
+all-neuron reference. Include it with
+`python build_report_v7.py --figure pca_meso_shared_basis`.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
 Spatial observations require 10 valid neurons per target and 50 eligible trials.
 Use `python maps_v2.py --cmap NAME` to change the shared map palette
