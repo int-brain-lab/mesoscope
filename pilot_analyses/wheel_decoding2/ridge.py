@@ -130,10 +130,11 @@ def _spectral(A, b, Q, alphas, nb, inner):
 
 
 def decode(F, sets, y, inner="loo", lags=(0,), target="speed", shuffle=False, seed=0, alphas=ALPHAS,
-           return_alpha=False):
+           return_alpha=False, *, folds=None, standardize=True):
     F = np.asarray(F, np.float64)
     y = np.asarray(y, np.float64)
     nt, nb, n = F.shape
+    folds = _folds(nt) if folds is None else folds
     if shuffle:
         y = y[np.random.default_rng(seed + 1).permutation(nt)]
     L = len(lags)
@@ -144,7 +145,7 @@ def decode(F, sets, y, inner="loo", lags=(0,), target="speed", shuffle=False, se
     yt = torch.as_tensor(y, device=DEVICE)
     al = torch.as_tensor(alphas, dtype=torch.float64, device=DEVICE)
     out = np.full(len(sets), np.nan)
-    best_alpha = np.full((len(sets), 5), np.nan)
+    best_alpha = np.full((len(sets), len(folds)), np.nan)
     sizes = np.array([np.shape(s)[-1] for s in sets])
     for p in np.unique(sizes):                                   # equal-size sets in one batch
         gi = np.flatnonzero(sizes == p)
@@ -154,13 +155,15 @@ def decode(F, sets, y, inner="loo", lags=(0,), target="speed", shuffle=False, se
             fixed = Ft[:, :, idx].permute(2, 0, 1, 3) if idx.ndim == 2 else None
             pred = torch.zeros(len(g), nt, nb, dtype=torch.float64, device=DEVICE)
             tgt = torch.zeros(nt, nb, dtype=torch.float64, device=DEVICE)
-            for k, (tr, te) in enumerate(_folds(nt)):
+            for k, (tr, te) in enumerate(folds):
                 X = fixed if fixed is not None else Ft[:, :, idx[:, k]].permute(2, 0, 1, 3)
                 tr_t, te_t = torch.as_tensor(tr, device=DEVICE), torch.as_tensor(te, device=DEVICE)
-                Xtr = X[:, tr_t].reshape(len(g), -1, p)
-                mu, sd = Xtr.mean(1, keepdim=True), Xtr.std(1, unbiased=False, keepdim=True)
-                sd = torch.where(sd == 0, torch.ones_like(sd), sd)
-                Xs = (X - mu[:, None]) / sd[:, None]
+                Xs = X
+                if standardize:
+                    Xtr = X[:, tr_t].reshape(len(g), -1, p)
+                    mu, sd = Xtr.mean(1, keepdim=True), Xtr.std(1, unbiased=False, keepdim=True)
+                    sd = torch.where(sd == 0, torch.ones_like(sd), sd)
+                    Xs = (X - mu[:, None]) / sd[:, None]
                 ytr = yt[tr_t]
                 if target == "residual":
                     bmean = ytr.mean(0)

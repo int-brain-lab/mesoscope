@@ -5,6 +5,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression, Ridge
 
 from pca_pilot import fit_basis, fold_scores, outer_folds, overlaps, ridge_predictions
+from pca_meso_maps import retained_folds, spatial_pc_features
 from pca_timecourses import epoch_intervals, trial_geometry
 from pca_whole_meso import all_predictions, full_session_basis, lagged_components
 
@@ -72,6 +73,26 @@ class TestPcaPilot(unittest.TestCase):
         features = wheel[units].transpose(1, 2, 0)
         np.testing.assert_allclose(lagged_components(features, basis)[:, :15],
                                    lagged_components(features, basis[:, :5]), atol=1e-6)
+
+    def test_spatial_pca_uses_only_local_units_and_preserves_outer_folds(self):
+        rng = np.random.default_rng(15)
+        n, p = 60, 55
+        xyz = np.repeat([[0, 0, 0], [1.5, 0, 0]], p, axis=0)
+        s = dict(xyz=xyz, X_task=rng.normal(size=(2*p, n, 3)).astype(np.float32),
+                 X_wheel=rng.normal(size=(2*p, n, 6)).astype(np.float32))
+        epochs = rng.normal(size=(2*n, 2*p)).astype(np.float32)
+        owner = np.repeat(np.arange(n), 2)
+        trial_ids = np.arange(n)
+        local = spatial_pc_features(s, epochs, owner, trial_ids, [0], "hex")
+        epochs[:, p:] *= 200
+        altered = spatial_pc_features(s, epochs, owner, trial_ids, [0], "hex")
+        np.testing.assert_array_equal(local[0][0], altered[0][0])
+        self.assertEqual(local[0][1].shape, (n, 6, 50))
+        y = np.tile([0, 1], n // 2)
+        keep = trial_ids[trial_ids != 5]
+        folds = retained_folds(y, trial_ids, keep, True)
+        for (_, actual), (_, report) in zip(folds, outer_folds(y, True)):
+            np.testing.assert_array_equal(keep[actual], report[report != 5])
 
     def test_held_out_samples_leave_basis_and_selection_unchanged(self):
         rng = np.random.default_rng(8)

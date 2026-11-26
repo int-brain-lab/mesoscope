@@ -1,6 +1,7 @@
 """Extract neural time courses for the fixed dorsal-map PCA pilot cohort."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -94,6 +95,33 @@ def interpolation_support(intervals, times, offsets):
     return np.column_stack((low, high)), covered
 
 
+class LocalMeso:
+    """Read-only ALF source with the small ONE interface used by the extractor."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def eid2path(self, eid):
+        return self.path
+
+    def list_collections(self, eid, *, collection):
+        return [p.relative_to(self.path).as_posix() for p in self.path.glob(collection) if p.is_dir()]
+
+    def list_datasets(self, eid, *, collection):
+        return [p.relative_to(self.path).as_posix() for p in (self.path / collection).iterdir() if p.is_file()]
+
+    def load_dataset(self, eid, dataset, *, collection, download_only=False):
+        path = self.path / collection / dataset
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return path if download_only else np.load(path)
+
+    def load_object(self, eid, obj, *, collection):
+        from one.alf.io import load_object
+
+        return load_object(self.path / collection, obj)
+
+
 def meso_samples(one, eid, original, intervals):
     from iblatlas.regions import BrainRegions
 
@@ -105,7 +133,8 @@ def meso_samples(one, eid, original, intervals):
     covered = np.ones(len(intervals), bool)
     samples, xyz, ids = [], [], []
     session_path = one.eid2path(eid)
-    prior = set(session_path.rglob("mpci.ROIActivity*.npy"))
+    cleanup = not isinstance(one, LocalMeso)
+    prior = set(session_path.rglob("mpci.ROIActivity*.npy")) if cleanup else set()
     skipped = {entry.split(":", 1)[0] for entry in original["skipped_fovs"]}
     try:
         for fov in fovs:
@@ -126,8 +155,9 @@ def meso_samples(one, eid, original, intervals):
             except SkipFOV as exc:
                 raise ValueError(f"Previously included FOV unavailable for {eid}, {fov}.") from exc
     finally:
-        for path in set(session_path.rglob("mpci.ROIActivity*.npy")) - prior:
-            path.unlink(missing_ok=True)
+        if cleanup:
+            for path in set(session_path.rglob("mpci.ROIActivity*.npy")) - prior:
+                path.unlink(missing_ok=True)
     return np.concatenate(samples), np.concatenate(xyz), np.concatenate(ids), support, covered
 
 
@@ -202,12 +232,28 @@ def extract(one, modality, session, location, *, hexes=None, cache=CACHE):
 def extract_job(job):
     from one.api import ONE
 
-    modality, session, selected, whole_meso = job
+    modality, session, selected, whole_meso, subjects = job
     try:
         one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True)
-        path = extract(one, modality, session, selected[0],
-                       hexes=np.array(selected, dtype=int) if modality == "meso" and not whole_meso else None,
+        options = dict(hexes=np.array(selected, dtype=int) if modality == "meso" and not whole_meso else None,
                        cache=WHOLE_MESO_CACHE if whole_meso else CACHE)
+        source = one
+        session_cache = options["cache"] / modality / f"{session if modality == 'meso' else selected[0]}.npz"
+        if modality == "meso" and subjects is not None and not session_cache.exists():
+            local_path = subjects.joinpath(*one.eid2path(session).parts[-3:])
+            if local_path.is_dir():
+                source = LocalMeso(local_path)
+        try:
+            path = extract(source, modality, session, selected[0], **options)
+        except Exception as exc:
+            if source is one:
+                raise
+            print(modality, session, "local ALF validation failed; retrying with ONE:", type(exc).__name__,
+                  flush=True)
+            source = one
+            path = extract(one, modality, session, selected[0], **options)
+        if source is not one:
+            print(modality, session, "local ALF checked", flush=True)
         print(modality, session, path.name, flush=True)
     except Exception as exc:
         print(modality, session, repr(exc), flush=True)
@@ -220,17 +266,31 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--modality", choices=("meso", "bwm"))
     mode.add_argument("--whole-meso", action="store_true", help="Cache all neurons for each mesoscope pilot session.")
+    mode.add_argument("--all-meso", action="store_true", help="Cache all neurons for every mesoscope map session.")
     parser.add_argument("--jobs", type=int, default=1, help="Independent recording extractions to run at once.")
+    parser.add_argument("--subjects", type=Path, help="Prefer a read-only ALF Subjects share for mesoscope traces.")
+    parser.add_argument("--session", action="append", help="Extract only a listed session from the selected cohort.")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    selected = cohort(("meso",) if args.whole_meso else ("meso", "bwm"))
-    if not args.modality and not args.whole_meso:
+    whole_meso = args.whole_meso or args.all_meso
+    if args.all_meso:
+        scores, _ = load_matched_modality("meso")
+        selected = scores[["session"]].drop_duplicates().sort_values("session").assign(modality="meso", location="")
+    else:
+        selected = cohort(("meso",) if whole_meso else ("meso", "bwm"))
+    if not args.modality and not whole_meso:
         OUTPUT.mkdir(parents=True, exist_ok=True)
         selected.to_csv(OUTPUT / "cohort.csv", index=False)
     if args.modality:
         selected = selected.loc[selected.modality.eq(args.modality)]
-    jobs = [(m, session, rows.location.tolist(), args.whole_meso)
+    if args.session:
+        selected = selected.loc[selected.session.isin(args.session)]
+        if set(selected.session) != set(args.session):
+            parser.error("Every --session must belong to the selected cohort")
+    if args.subjects is not None and not args.subjects.is_dir():
+        parser.error("--subjects must be a readable directory")
+    jobs = [(m, session, rows.location.tolist(), whole_meso, args.subjects)
             for (m, session), rows in selected.groupby(["modality", "session"], sort=False)]
     if args.jobs == 1:
         failures = [error for error in map(extract_job, jobs) if error]

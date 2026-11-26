@@ -156,10 +156,17 @@ def _binary_folds(y_bytes, n, seed, n_folds):
     from sklearn.model_selection import StratifiedKFold
     y = np.frombuffer(y_bytes, dtype=np.int64)
     Z = np.zeros((n, 1))
+    return _binary_fold_arrays(y, list(StratifiedKFold(n_folds, shuffle=True, random_state=seed).split(Z, y)))
+
+
+def _binary_fold_arrays(y, folds):
+    from sklearn.model_selection import StratifiedKFold
+    n_folds, n = len(folds), len(y)
+    Z = np.zeros((n, 1))
     train = np.zeros((n_folds, n), bool)
     W = np.zeros((n_folds, 4, n))
     test = np.zeros((n_folds, 4, n), bool)
-    for k, (tr, te) in enumerate(StratifiedKFold(n_folds, shuffle=True, random_state=seed).split(Z, y)):
+    for k, (tr, te) in enumerate(folds):
         train[k, tr] = True
         inner = list(StratifiedKFold(3).split(Z[tr], y[tr]))
         cnt = np.bincount(y[tr], minlength=2)
@@ -201,18 +208,21 @@ def _pooled_auc(y, decision):
 
 
 def decode_binary(F, sets, y, seed=0, n_folds=5, Cs=CS, dtype=torch.float32, dual=True,
-                  *, roc_auc=False):
+                  *, roc_auc=False, folds=None, standardize=True):
     """Cross-validated balanced accuracy or ROC-AUC for each neuron set.
 
     F: (n_trials, n_neurons) array or tensor; sets: list of index arrays
     into the neuron axis; y: (n_trials,) binary labels. Returns (len(sets),).
     """
     y = np.asarray(y).astype(np.int64)
+    if folds is not None:
+        n_folds = len(folds)
     out = np.full(len(sets), np.nan)
     if np.bincount(y, minlength=2).min() < n_folds or not sets:
         return out
     N, nC = len(y), len(Cs)
-    train, W, test = (torch.as_tensor(a, device=DEVICE) for a in _binary_folds(y.tobytes(), N, seed, n_folds))
+    plans = _binary_folds(y.tobytes(), N, seed, n_folds) if folds is None else _binary_fold_arrays(y, folds)
+    train, W, test = (torch.as_tensor(a, device=DEVICE) for a in plans)
     sw = W.to(dtype).repeat_interleave(nC, 1)                   # (k, 4 nC, N)
     test_k = test.repeat_interleave(nC, 1)
     lam = torch.as_tensor(np.tile(1 / np.asarray(Cs), 4), dtype=dtype, device=DEVICE)
@@ -224,7 +234,7 @@ def decode_binary(F, sets, y, seed=0, n_folds=5, Cs=CS, dtype=torch.float32, dua
     for chunk in _chunks(sets, cost):
         X, n_var = _gather(F, [sets[g] for g in chunk])
         G, p = X.shape[0], X.shape[-1]
-        Xo = _standardise(X, train)                              # (G, k, N, p)
+        Xo = _standardise(X, train) if standardize else X[:, None].expand(-1, n_folds, -1, -1)
         if p > N and dual:
             # more neurons than trials: the L2-penalised weights lie in the row space of the
             # (standardised) trials, so the fit on U S (N columns, X = U S V^T) has the same

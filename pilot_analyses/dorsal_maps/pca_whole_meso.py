@@ -21,7 +21,7 @@ from plotstyle import NATURE_ONEHALF_COL_IN, panel_label, style_axes
 from sessions import load_session
 
 
-def full_session_basis(epochs, owners, task, wheel):
+def full_session_basis(epochs, owners, task, wheel, *, max_components=max(COUNTS)):
     """Fit one trial-weighted, unwhitened PCA basis across valid isocortex units."""
     valid = (np.isfinite(epochs).all(axis=0) & np.isfinite(task).all(axis=(1, 2))
              & np.isfinite(wheel).all(axis=(1, 2)))
@@ -40,7 +40,7 @@ def full_session_basis(epochs, owners, task, wheel):
     means, scales, ids = means[usable], scales[usable], ids[usable]
     X /= scales
     X *= np.sqrt(weights[:, None])
-    _, singular, vt = randomized_svd(X, n_components=min(max(COUNTS), min(X.shape)),
+    _, singular, vt = randomized_svd(X, n_components=min(max_components, min(X.shape)),
                                      n_oversamples=20, n_iter=5, random_state=0)
     valid = singular > singular[0] * np.finfo(X.dtype).eps * max(X.shape)
     explained = (singular[valid].astype(float) ** 2 / len(ids)).cumsum()

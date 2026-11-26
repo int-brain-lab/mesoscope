@@ -128,6 +128,16 @@ vetted trial epochs. The paired all-neuron analysis uses the same centering and
 scaling. Component count and decoder penalties are tuned on training trials.
 The PCA basis includes neural activity from the decoder test trials. Results
 are written separately to `output/v7_matched/pca_whole_meso/`.
+
+To rebuild the mesoscope-only maps for 5, 20, and 50 PCs, run
+`python pca_timecourses.py --all-meso --subjects Y:/Subjects --jobs 12` and then
+`python pca_meso_maps.py --basis hex`. The decoder can run concurrently
+with extraction using `--follow`. It uses a common cohort across all
+three component counts and writes a standalone supplementary figure, scores,
+and coverage to `output/v7_matched/pca_meso_maps/`. The Subjects share is
+read-only, and ONE supplies recordings that are missing or fail validation on
+the share. Include the completed figure in the report with
+`python build_report_v7.py --figure pca_meso_maps`.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
 Spatial observations require 10 valid neurons per target and 50 eligible trials.
 Use `python maps_v2.py --cmap NAME` to change the shared map palette
