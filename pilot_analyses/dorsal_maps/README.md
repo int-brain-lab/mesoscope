@@ -180,6 +180,40 @@ fallback is `reference/bwm_published_region_row.pdf`, a vector crop of the
 published row in commit `3475913`, with the original balanced accuracy and
 wheel velocity. The fallback uses `pikepdf` to place the reference in panel a.
 
+## Conditional null targets
+
+From this directory in `iblenv`, build the trial catalog and run a session check.
+Use `--subjects` with a local mesoscope archive when available. The BWM build
+uses the `brainwidemap` package to locate cached trial tables from the BWM
+release and falls back to ONE when needed.
+
+```powershell
+python null_targets.py meso --subjects Y:/Subjects
+python null_targets.py bwm
+python null_significance.py tuning meso --session SESSION_UUID
+python null_significance.py decoding bwm --session SESSION_UUID --target stim --method top10
+```
+
+The catalog and its `binary_audit.csv` and `wheel_audit.csv` tables live under
+`output/v7_matched/null_targets/conditional_v1/`. Draw IDs are zero-based
+and stable across batch sizes. `NullCatalog("meso").session(eid).read("stim", range(64))`
+returns stimulus-side and contrast updates aligned to the report trials.
+Use the `wheel_finite` view for single-unit wheel tuning.
+
+- Stimulus side is shuffled within contiguous blocks, choice and zero-contrast
+  status. Choice and feedback swap jointly between adjacent trials within each
+  block, stimulus side and zero-contrast group.
+- Wheel draws use same-modality donor sessions, excluding the recipient.
+  Each chunk retains all six bins per trial and can cross donor boundaries.
+  `wheel_provenance()` gives the contributing sessions and acquisition trials.
+
+The significance CLI writes per-unit or per-decoder Parquet files with the
+observed score, null quantiles, p-value, valid draw count and status. Tuning
+uses 3,000 draws. Decoding uses 200 by default and 1,000 with `--production`.
+It refits the decoder and repeats any target-dependent selection for each draw.
+These outputs are separate from the existing report tables. The wheel
+significance test uses absolute correlation for tuning and held-out R² for decoding.
+
 ## Choices and caveats
 
 - **Data.** Meso uses 153 of the 165 sessions in `canonical_sessions.txt`.

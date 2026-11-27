@@ -58,19 +58,21 @@ def ranked_sets(features, labels, pools, measure):
     return selected
 
 
-def selected_units(s, candidates):
-    labels = (s["stim_left"], s["choice"] == 1, s["reward"])
-    selected = {t: ranked_sets(s["X_task"][:, :, i], np.asarray(y, dtype=bool), candidates[t], abs_dprime)
-                for i, (t, y) in enumerate(zip(BINARY, labels))}
+def select_for_target(s, target, candidates):
+    if target in BINARY:
+        labels = {"stim": s["stim_left"], "choice": s["choice"] == 1, "feedback": s["reward"]}
+        return ranked_sets(s["X_task"][:, :, BINARY.index(target)], np.asarray(labels[target], dtype=bool),
+                           candidates, abs_dprime)
     speed = s["wheel_y"]
     activity = s["X_wheel"]
-    selected["wheel"] = ranked_sets(activity.reshape(len(activity), -1), speed.ravel(),
-                                   candidates["wheel"], abs_correlation)
-    residual_speed = speed - speed.mean(axis=0)
-    residual_activity = activity - activity.mean(axis=1, keepdims=True)
-    selected["wheel_trial"] = ranked_sets(residual_activity.reshape(len(activity), -1), residual_speed.ravel(),
-                                         candidates["wheel_trial"], abs_correlation)
-    return selected
+    if target == "wheel_trial":
+        speed = speed - speed.mean(axis=0)
+        activity = activity - activity.mean(axis=1, keepdims=True)
+    return ranked_sets(activity.reshape(len(activity), -1), speed.ravel(), candidates, abs_correlation)
+
+
+def selected_units(s, candidates):
+    return {target: select_for_target(s, target, pools) for target, pools in candidates.items()}
 
 
 def centroid_output(modality):
