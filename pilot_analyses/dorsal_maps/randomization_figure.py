@@ -31,20 +31,18 @@ def example():
         raise ValueError("The example needs a block transition and all stimulus–choice combinations at nonzero contrast.")
     stimulus = {key: values[0] for key, values in source.read("stim", [STIM_DRAW], view).items()}
     joint = {key: values[0] for key, values in source.read("choice", [JOINT_DRAW], view).items()}
-    recipe = BinaryRecipe(source.catalog.modality, SESSION, labels)
-    sources = recipe.stimulus_sources(STIM_DRAW)
-    pairs = recipe.swapped_pairs(JOINT_DRAW)
+    pairs = BinaryRecipe(source.catalog.modality, SESSION, labels).swapped_pairs(JOINT_DRAW)
     chunk = source.read("wheel", [WHEEL_DRAW], view)["wheel_y"][0]
     _, _, donors = next(source.wheel_provenance([WHEEL_DRAW], view))
     seams = np.cumsum([len(trials) for _, trials in donors])[:-1]
-    return labels, stimulus, joint, sources, pairs, chunk, seams
+    return labels, stimulus, joint, pairs, chunk, seams
 
 
 def trial_ticks(n):
     return np.r_[1, np.arange(10, n - 3, 10), n]
 
 
-def task_markers(ax, labels, title, contrast_levels, contrast, updates=None):
+def task_markers(ax, labels, title, contrast_levels, contrast, updates=None, pairs=()):
     shown = labels | (updates or {})
     trials = np.arange(1, len(labels["choice"]) + 1)
     split = np.flatnonzero(np.diff(labels["segment"])) + 1
@@ -66,8 +64,22 @@ def task_markers(ax, labels, title, contrast_levels, contrast, updates=None):
         for value, marker, color in markers:
             x = trials[shown[key] == value]
             ax.scatter(x, np.full(len(x), row), marker=marker, s=13, color=color, linewidths=0, zorder=3)
+    nonzero = labels["c_L"] + labels["c_R"] > 0
+    for choice, color in CHOICE_COLORS.items():
+        changed = (shown["stim_left"] != labels["stim_left"]) & nonzero & (labels["choice"] == choice)
+        x = trials[changed]
+        ax.scatter(x, np.ones(len(x)), s=40, facecolors="none", edgecolors=color, linewidths=0.9, zorder=4)
+    for row, key in ((2, "choice"), (3, "reward")):
+        x = trials[shown[key] != labels[key]]
+        ax.scatter(x, np.full(len(x), row), s=35, facecolors="none", edgecolors="0.25",
+                   linewidths=0.7, zorder=4)
+    for left, right in pairs:
+        curvature = 0.08 if right - left == 1 else 0.23
+        ax.add_patch(FancyArrowPatch((trials[left], 3.43), (trials[right], 3.43),
+                                    arrowstyle="<->", connectionstyle=f"arc3,rad={curvature}",
+                                    mutation_scale=4, shrinkA=0, shrinkB=0, lw=0.65, color="0.2"))
     ax.set_xlim(edges[0] - 0.2, edges[-1] + 0.2)
-    ax.set_ylim(3.5, -0.5)
+    ax.set_ylim(4.4, -0.5)
     ax.set_yticks(range(4), ["Prior P(left)", "Stimulus", "Choice", "Feedback"], fontsize=6)
     ax.set_xticks(trial_ticks(len(trials)))
     ax.tick_params(axis="x", labelbottom=updates is not None, labelsize=6)
@@ -79,22 +91,13 @@ def task_markers(ax, labels, title, contrast_levels, contrast, updates=None):
         spine.set_visible(False)
 
 
-def draw_trial_links(ax, links, colors, xlim):
-    ax.set(xlim=xlim, ylim=(0, 1))
-    ax.set_axis_off()
-    for (source, destination), color in zip(links, colors):
-        ax.add_patch(FancyArrowPatch((source + 1, 0.96), (destination + 1, 0.14),
-                                    arrowstyle="-|>", mutation_scale=6, shrinkA=0, shrinkB=0,
-                                    lw=0.7, color=color, alpha=0.8))
-
-
 def panel_heading(ax, letter, title):
     ax.text(0, 1.34, title, transform=ax.transAxes, fontsize=10, fontweight="bold", va="bottom")
     panel_label(ax, letter, x=-0.33, y=1.34)
 
 
 def main():
-    labels, stimulus, joint, sources, pairs, chunk, seams = example()
+    labels, stimulus, joint, pairs, chunk, seams = example()
     n = len(labels["choice"])
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 5.9))
     grid = fig.add_gridspec(2, 2, left=0.14, right=0.98, top=0.86, bottom=0.075,
@@ -110,21 +113,15 @@ def main():
     bar.ax.tick_params(labelsize=5.5, length=1.5, pad=1)
     bar.outline.set_visible(False)
     bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
-    changed = np.flatnonzero((labels["stim_left"] != stimulus["stim_left"]) & (observed_contrast > 0))
-    stimulus_links = np.column_stack((sources[changed], changed))
-    stimulus_colors = [CHOICE_COLORS[choice] for choice in labels["choice"][changed]]
-    joint_links = np.concatenate((pairs, pairs[:, ::-1]))
-    for col, title, letter, subtitle, updates, links, link_colors in (
-        (0, "Stimulus side", "a", "conditional permutations", stimulus, stimulus_links, stimulus_colors),
-        (1, "Choice and feedback", "b", "conditional pairwise swaps", joint, joint_links,
-         ["0.2"] * len(joint_links)),
+    for col, title, letter, updates, swaps in (
+        (0, "Stimulus side", "a", stimulus, ()),
+        (1, "Choice and feedback", "b", joint, pairs),
     ):
-        panel = grid[0, col].subgridspec(3, 1, height_ratios=(1, 0.43, 1), hspace=0.25)
+        panel = grid[0, col].subgridspec(2, 1, hspace=0.42)
         observed = fig.add_subplot(panel[0])
         panel_heading(observed, letter, title)
         task_markers(observed, labels, "Observed trials", levels, contrast)
-        draw_trial_links(fig.add_subplot(panel[1]), links, link_colors, observed.get_xlim())
-        task_markers(fig.add_subplot(panel[2]), labels, subtitle, levels, contrast, updates)
+        task_markers(fig.add_subplot(panel[1]), labels, "Random draw", levels, contrast, updates, swaps)
     actual = labels["wheel_y"]
     raw_scale = dict(vmin=0, vmax=max(actual.max(), chunk.max()), cmap="viridis")
     residual = [x - x.mean(axis=0, keepdims=True) for x in (actual, chunk)]
@@ -159,12 +156,11 @@ def main():
         "stimulus-side and choice combinations. Trial numbers index the retained trials. "
         "Dot colors are spaced by signed contrast rank, with gray at zero contrast. L and R indicate the choice, "
         "and + and $-$ indicate reward and error. The draw shuffles stimulus side within each contiguous block, "
-        "choice and zero-contrast group. For each nonzero-contrast trial whose side changes, an arrow points from "
-        "the observed trial that supplied the side label to its destination in the draw. Red and blue denote the left- "
+        "choice and zero-contrast group. At nonzero contrast, red and blue rings mark side changes in the left- "
         "and right-choice groups, respectively.",
         "The same observed trials and a joint choice and feedback null draw. Pairs consist of successive trials "
-        "within each block, empirical stimulus side and zero-contrast group. Two arrows per swapped pair trace "
-        "the exchange of choice and feedback labels from the observed trials to the draw.",
+        "within each block, empirical stimulus side and zero-contrast group. Double-headed arrows mark the pairs "
+        "selected to swap. Circles mark changed choice and feedback labels.",
         "An imposter session replaces all six wheel bins per trial with a contiguous chunk from concatenated "
         "same-modality donor sessions. "
         "Lighter colors show higher speeds. The dashed line marks a donor boundary.",
