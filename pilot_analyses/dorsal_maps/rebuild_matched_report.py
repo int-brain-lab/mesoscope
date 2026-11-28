@@ -74,6 +74,7 @@ def main():
         run("population.py", cwd=WHEEL)
     run("fig_population.py", cwd=WHEEL)
     run("randomization_figure.py")
+    run("mannwhitney_figure.py")
     run("build_report_v7.py")
 
 

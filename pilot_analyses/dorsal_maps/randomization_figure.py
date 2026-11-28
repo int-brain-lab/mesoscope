@@ -95,23 +95,31 @@ def panel_heading(ax, letter, title):
     panel_label(ax, letter, x=-0.33, y=1.34)
 
 
+def ranked_contrast(labels):
+    observed = labels["c_L"] + labels["c_R"]
+    magnitudes = np.unique(observed[observed > 0])
+    levels = np.r_[-magnitudes[::-1], 0, magnitudes]
+    colors = ListedColormap(CONTRAST_CMAP(np.linspace(0, 1, len(levels))))
+    return levels, ScalarMappable(norm=BoundaryNorm(np.arange(len(levels) + 1) - 0.5, len(levels)), cmap=colors)
+
+
+def contrast_colorbar(fig, levels, contrast, bounds):
+    legend = fig.add_axes(bounds)
+    bar = fig.colorbar(contrast, cax=legend, orientation="horizontal", ticks=np.arange(len(levels)))
+    bar.set_ticklabels([f"{100 * abs(v):g}{'L' if v < 0 else 'R'}" if v else "0" for v in levels])
+    bar.ax.tick_params(labelsize=5.5, length=1.5, pad=1)
+    bar.outline.set_visible(False)
+    bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
+
+
 def main():
     labels, stimulus, joint, pairs, chunk, seams = example()
     n = len(labels["choice"])
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 5.9))
     grid = fig.add_gridspec(2, 2, left=0.14, right=0.98, top=0.86, bottom=0.075,
                            hspace=0.43, wspace=0.37)
-    observed_contrast = labels["c_L"] + labels["c_R"]
-    magnitudes = np.unique(observed_contrast[observed_contrast > 0])
-    levels = np.r_[-magnitudes[::-1], 0, magnitudes]
-    colors = ListedColormap(CONTRAST_CMAP(np.linspace(0, 1, len(levels))))
-    contrast = ScalarMappable(norm=BoundaryNorm(np.arange(len(levels) + 1) - 0.5, len(levels)), cmap=colors)
-    legend = fig.add_axes((0.38, 0.951, 0.36, 0.010))
-    bar = fig.colorbar(contrast, cax=legend, orientation="horizontal", ticks=np.arange(len(levels)))
-    bar.set_ticklabels([f"{100 * abs(v):g}{'L' if v < 0 else 'R'}" if v else "0" for v in levels])
-    bar.ax.tick_params(labelsize=5.5, length=1.5, pad=1)
-    bar.outline.set_visible(False)
-    bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
+    levels, contrast = ranked_contrast(labels)
+    contrast_colorbar(fig, levels, contrast, (0.38, 0.951, 0.36, 0.010))
     for col, title, letter, subtitle, updates, swaps in (
         (0, "Stimulus side", "a", "conditional permutations", stimulus, ()),
         (1, "Choice and feedback", "b", "conditional pairwise swaps", joint, pairs),

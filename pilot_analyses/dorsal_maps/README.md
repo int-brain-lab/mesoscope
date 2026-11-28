@@ -221,7 +221,8 @@ Figures 3, 5, 6 and 8 read the 3,000-draw single-unit outputs. Generate tuning
 for `meso`, `bwm` and `bwm_pial50pct` before rebuilding those figures. To
 refresh the report panels from existing results, run `maps_v2.py --tuning-only`,
 `depth_profile.py` for each region, and `../wheel_decoding2/fig_population.py`.
-Run `randomization_figure.py` for the supplementary schematic.
+Run `randomization_figure.py` and `mannwhitney_figure.py` for the supplementary
+illustrations of the randomization and single-neuron statistic.
 
 ## Choices and caveats
 
