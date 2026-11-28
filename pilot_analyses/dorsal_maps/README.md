@@ -211,6 +211,9 @@ The significance CLI writes per-unit or per-decoder Parquet files with the
 observed score, null quantiles, p-value, valid draw count and status. Tuning
 uses 3,000 draws. Decoding uses 200 by default and 1,000 with `--production`.
 It refits the decoder and repeats any target-dependent selection for each draw.
+Production commands skip completed Parquet files. Binary and top-10 decoders
+also resume from saved draw batches within a target. Use `--batch` to limit
+memory use while scoring a batch.
 These outputs are separate from the existing report tables. The wheel
 significance test uses absolute correlation for tuning and held-out R² for decoding.
 

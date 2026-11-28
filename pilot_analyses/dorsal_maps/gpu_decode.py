@@ -92,7 +92,9 @@ def _standardise(X, train):
     sd, sd 0 -> 1, as StandardScaler)."""
     if X.dim() == 3:
         X = X[:, None]
-    w = train.to(X.dtype)[None, :, :, None]                    # (1, k, N, 1)
+    w = train.to(X.dtype)[..., None]
+    if train.ndim == 2:
+        w = w[None]                                            # shared (1, k, N, 1)
     n = w.sum(2, keepdim=True)
     mu = (X * w).sum(2, keepdim=True) / n                      # (G, k, 1, p)
     sd = (((X - mu) ** 2) * w).sum(2, keepdim=True).div(n).sqrt()
@@ -106,13 +108,15 @@ def _standardise(X, train):
 def _newton_logreg(Xa, y, sw, lam, pen, n_iter=50, tol=1e-6):
     """Batched L2 logistic regression, K fits per design matrix.
 
-    Xa: (B, N, P) features incl. intercept column; y: (N,); sw: (B, K, N)
+    Xa: (B, N, P) features incl. intercept column; y: (N,) or (B, N); sw: (B, K, N)
     sample weights (0 = not in this fit's training set); lam: (K,) = 1 / C;
     pen: (P,) 1 for penalised coefficients, 0 for the intercept.
     Minimises sum(sw * logloss) + lam/2 ||w||^2. Returns theta (B, K, P).
     """
     B, N, P = Xa.shape
     K = sw.shape[1]
+    if y.ndim == 2:
+        y = y[:, None, :]
     theta = torch.zeros(B, K, P, device=Xa.device, dtype=Xa.dtype)
     reg = lam[:, None] * pen[None, :]                           # (K, P)
     ridge = torch.diag_embed(reg + 1e-8)                        # (K, P, P)
@@ -261,6 +265,62 @@ def decode_binary(F, sets, y, seed=0, n_folds=5, Cs=CS, dtype=torch.float32, dua
         else:
             metric = _bal_acc(yt, pooled, torch.ones_like(pooled, dtype=torch.bool)).cpu().numpy()
         out[chunk] = np.where(n_var.cpu().numpy() > 0, metric, np.nan)
+    return out
+
+
+def decode_binary_targets(F, sets_by_draw, labels, n_locations, seed=0, n_folds=5, Cs=CS):
+    """Batch nested logistic fits across draws with independently stratified folds."""
+    from collections import defaultdict
+    from scipy.stats import rankdata
+
+    labels = np.asarray(labels, dtype=np.int64)
+    n_draws, N = labels.shape
+    fit = defaultdict(list)
+    plans = {}
+    for i, (y, sets) in enumerate(zip(labels, sets_by_draw)):
+        if not sets or np.bincount(y, minlength=2).min() < n_folds:
+            continue
+        plans[i] = _binary_folds(y.tobytes(), N, seed, n_folds)
+        for location, columns in sets.items():
+            fit[len(columns)].append((i, location, columns))
+    out = np.full((n_draws, n_locations), np.nan)
+    if not fit:
+        return out
+    F = torch.as_tensor(F, dtype=torch.float64, device=DEVICE)
+    nC = len(Cs)
+    lam = torch.as_tensor(np.tile(1 / np.asarray(Cs), 4), dtype=torch.float32, device=DEVICE)
+    for p, records in fit.items():
+        width = min(p, N) + 1
+        cost = n_folds * 4 * nC * max(N * width, width ** 2)
+        maximum = max(1, min(128, int(MAX_ELEMS // (2 * cost))))
+        pen = torch.ones(width, dtype=torch.float32, device=DEVICE)
+        pen[-1] = 0
+        for start in range(0, len(records), maximum):
+            draws, locations, cols = zip(*records[start:start + maximum])
+            G = len(draws)
+            train, weights, test = (torch.as_tensor(np.stack(x), device=DEVICE)
+                                    for x in zip(*(plans[i] for i in draws)))
+            X = F[:, np.stack(cols)].permute(1, 0, 2)
+            X = _standardise(X, train)
+            if p > N:
+                U, S, _ = torch.linalg.svd(X, full_matrices=False)
+                X = U * S[..., None, :]
+            X = X.to(torch.float32)
+            Xa = torch.cat((X, torch.ones_like(X[..., :1])), dim=3).reshape(G * n_folds, N, width)
+            weights = weights.to(X.dtype).flatten(0, 1).repeat_interleave(nC, dim=1)
+            y = np.take(labels, draws, axis=0)
+            yt = torch.as_tensor(y, device=DEVICE)
+            yf = yt.to(X.dtype).repeat_interleave(n_folds, dim=0)
+            theta = _newton_logreg(Xa, yf, weights, lam, pen)
+            decision = torch.einsum("bnp,bkp->bkn", Xa, theta).view(G, n_folds, 4, nC, N)
+            accuracy = _bal_acc(yt[:, None, None, None], (decision > 0).long(), test[:, :, :, None])
+            best = accuracy[:, :, :3].mean(2).argmax(2)
+            held = torch.gather(decision[:, :, 3], 2, best[:, :, None, None].expand(G, n_folds, 1, N))[:, :, 0]
+            pooled = held.masked_fill(~test[:, :, 3], 0).sum(1).cpu().numpy()
+            ranks = rankdata(pooled, axis=-1)
+            positive = y.sum(axis=1)
+            auc = ((ranks * y).sum(axis=1) - positive * (positive + 1) / 2) / (positive * (N - positive))
+            out[draws, locations] = auc
     return out
 
 

@@ -48,6 +48,11 @@ def abs_correlation(features, target):
 def ranked_sets(features, labels, pools, measure):
     indices = np.unique(np.concatenate(pools))
     ranks = measure(features[indices], labels)
+    return ranked_locations(indices, ranks, pools)
+
+
+def ranked_locations(indices, ranks, pools):
+    """Choose the best ten from per-neuron ranks, keeping index order for ties."""
     selected = {}
     for i, pool in enumerate(pools):
         values = ranks[np.searchsorted(indices, pool)]
@@ -56,6 +61,29 @@ def ranked_sets(features, labels, pools, measure):
             order = np.argsort(-values[valid], kind="stable")[:MIN_NEURONS]
             selected[i] = pool[valid][order]
     return selected
+
+
+class WheelRanking:
+    """Reuse the fixed neural features when ranking against many wheel chunks."""
+    def __init__(self, activity, pools, residual):
+        self.pools, self.residual = pools, residual
+        self.indices = np.unique(np.concatenate(pools))
+        x = activity[self.indices]
+        if residual:
+            x = x - x.mean(axis=1, keepdims=True)
+        self.features = x.reshape(len(x), -1).astype(np.float64)
+        self.features -= self.features.mean(axis=1, keepdims=True)
+        self.norm = np.sqrt(np.einsum("ij,ij->i", self.features, self.features))
+
+    def select(self, speed):
+        if self.residual:
+            speed = speed - speed.mean(axis=1, keepdims=True)
+        y = speed.reshape(len(speed), -1).astype(np.float64)
+        y -= y.mean(axis=1, keepdims=True)
+        den = np.linalg.norm(y, axis=1)[:, None] * self.norm
+        numerator = np.abs(y @ self.features.T)
+        scores = np.divide(numerator, den, out=np.full_like(numerator, np.nan), where=den > 0)
+        return [ranked_locations(self.indices, row, self.pools) for row in scores]
 
 
 def select_for_target(s, target, candidates):

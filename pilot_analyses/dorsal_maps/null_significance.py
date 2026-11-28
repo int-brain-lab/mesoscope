@@ -8,10 +8,10 @@ from scipy.stats import rankdata
 import torch
 
 from common import _strata, bin_neurons, MIN_NEURONS
-from decode_top10 import select_for_target
+from decode_top10 import WheelRanking, select_for_target
 from decode_v2 import (BINARY, MIN_TRIALS, REPORT_HEX_SIZE, TARGETS, WHEEL, apply_coverage, ridge,
                        valid_neurons, valid_pools)
-from gpu_decode import DEVICE, decode_binary
+from gpu_decode import DEVICE, decode_binary, decode_binary_targets
 from make_bwm_depth import STREAMLINE_MODALITY
 from null_targets import DECODER_DRAWS, DECODER_SMOKE, N_DRAWS, ROOT, VERSION, NullCatalog, WheelUnavailable
 from sessions import load_session, session_files
@@ -81,11 +81,18 @@ class WheelCorrelation:
             x = x - x.mean(dim=1, keepdim=True)
         self.x = normalized(x.flatten(1), (1,))
 
-    def score(self, wheel):
+    @staticmethod
+    def prepare(wheel, residual):
         y = torch.as_tensor(wheel, dtype=torch.float64, device=DEVICE)
-        if self.residual:
+        if residual:
             y = y - y.mean(dim=1, keepdim=True)
-        return (normalized(y.flatten(1), (1,)) @ self.x.T).clamp(-1, 1).cpu().numpy()
+        return normalized(y.flatten(1), (1,))
+
+    def score_prepared(self, target):
+        return (target @ self.x.T).clamp(-1, 1).cpu().numpy()
+
+    def score(self, wheel):
+        return self.score_prepared(self.prepare(wheel, self.residual))
 
 
 def tuning(session, source, view, target, n_draws, batch):
@@ -103,27 +110,27 @@ def tuning(session, source, view, target, n_draws, batch):
         y = session[LABEL[target]]
         X = session["X_task"][:, :, BINARY.index(target)]
         valid = valid_neurons(session, target)
+    field = "wheel_y" if wheel else LABEL[target]
     try:
-        # Materialize labels or wheel offsets before processing neuron batches.
-        source.read(target, [0], view)
+        targets = source.read(target, range(n_draws), view)[field]
     except WheelUnavailable:
         return pd.DataFrame(dict(unit=np.flatnonzero(valid), status="no_donor_chunk", p=np.nan, draws=0,
                                  requested_draws=n_draws))
     selected = np.flatnonzero(valid)
+    if wheel:
+        targets = WheelCorrelation.prepare(targets, target == "wheel_trial")
     frames = [pd.DataFrame(dict(unit=np.flatnonzero(~valid), p=np.nan, draws=0,
                                 requested_draws=n_draws, status="invalid_features"))]
     for ids in np.array_split(selected, max(1, (len(selected) + 255) // 256)):
         if not len(ids):
             continue
         statistic = WheelCorrelation(X[ids], target) if wheel else MannWhitney(X[ids].T, session, target)
-        field = "wheel_y" if wheel else LABEL[target]
         observed = statistic.score(y[None])[0]
-        estimates, moved = [], wheel
+        score_null = statistic.score_prepared if wheel else statistic.score
+        moved = wheel or any(np.any(targets[:, ix] != y[ix]) for ix, *_ in statistic.strata)
+        estimates = []
         for i in range(0, n_draws, batch):
-            draws = source.read(target, range(i, min(i + batch, n_draws)), view)[field]
-            if not wheel:
-                moved |= any(np.any(draws[:, indices] != y[indices]) for indices, *_ in statistic.strata)
-            estimates.append(statistic.score(draws))
+            estimates.append(score_null(targets[i:i + batch]))
         summary = null_summary(observed, np.concatenate(estimates), tail="absolute" if wheel else "lower",
                                movable=moved)
         frames.append(pd.DataFrame(dict(unit=ids, **summary)))
@@ -158,7 +165,9 @@ def decoder_score(session, target, pools, method):
     return scores
 
 
-def decoding(session, source, view, target, n_draws, batch, modality, pid, method):
+def decoding(session, source, view, target, n_draws, batch, modality, pid, method, checkpoint=None):
+    if not len(session["xyz"]):
+        return pd.DataFrame()
     pools, locations = decoder_layout(session, modality, pid)
     candidates = valid_pools(session, pools, target)
     indices = [i for i, p in enumerate(candidates) if len(p) >= MIN_NEURONS]
@@ -166,24 +175,59 @@ def decoding(session, source, view, target, n_draws, batch, modality, pid, metho
         return pd.DataFrame()
     pools = [candidates[i] for i in indices]
     keys = [locations[i] for i in indices]
-    observed = decoder_score(session, target, pools, method)
     counts = [len(p) for p in pools]
-    neurons = np.where(np.isfinite(observed), MIN_NEURONS, np.nan) if method == "top10" else counts
-    metadata = dict(location=keys, n_candidates=counts, n_neurons=neurons)
     field = LABEL.get(target, "wheel_y")
-    estimates, moved = [], target not in BINARY
+    fixed_wheel = target not in BINARY and method == "all"
+    moved = target not in BINARY
     try:
-        for start in range(0, n_draws, batch):
-            draws = source.read(target, range(start, min(start + batch, n_draws)), view)
-            moved |= np.any(draws[field] != session[field])
-            for i in range(len(draws[field])):
-                pseudo = {**session, **{key: value[i] for key, value in draws.items()}}
-                estimates.append(decoder_score(pseudo, target, pools, method))
+        if fixed_wheel:
+            draws = source.read(target, range(n_draws), view)[field]
+            responses = np.concatenate((session[field][None], draws))
+            mode = "speed" if target == "wheel" else "residual"
+            scores = ridge.decode_loto_targets(session["X_wheel"].transpose(1, 2, 0), pools, responses,
+                                               lags=WHEEL["lags"], target=mode, batch=batch)
+            observed, estimates = scores[0], scores[1:]
+        else:
+            observed = decoder_score(session, target, pools, method)
+            wheel_rank = (WheelRanking(session["X_wheel"], pools, residual=target == "wheel_trial")
+                          if target not in BINARY else None)
+            estimates = np.empty((n_draws, len(pools)))
+            completed = 0
+            if checkpoint is not None and checkpoint.exists():
+                with np.load(checkpoint) as saved:
+                    completed = len(saved["scores"])
+                    estimates[:completed] = saved["scores"]
+                    moved |= bool(saved["moved"])
+            for start in range(completed, n_draws, batch):
+                end = min(start + batch, n_draws)
+                draws = source.read(target, range(start, end), view)
+                moved |= np.any(draws[field] != session[field])
+                if target in BINARY:
+                    labels = draws[field] == 1
+                    if method == "top10":
+                        sets = [select_for_target({**session, field: y}, target, pools) for y in draws[field]]
+                    else:
+                        sets = [dict(enumerate(pools))] * len(labels)
+                    X = session["X_task"][:, :, BINARY.index(target)].T
+                    estimates[start:end] = decode_binary_targets(X, sets, labels, len(pools))
+                else:
+                    sets = wheel_rank.select(draws[field])
+                    mode = "speed" if target == "wheel" else "residual"
+                    X = session["X_wheel"].transpose(1, 2, 0)
+                    estimates[start:end] = ridge.decode_loto_selected(X, sets, draws[field], len(pools),
+                                                                     lags=WHEEL["lags"], target=mode)
+                if checkpoint is not None:
+                    temporary = checkpoint.with_suffix(".tmp.npz")
+                    np.savez(temporary, scores=estimates[:end], moved=moved)
+                    temporary.replace(checkpoint)
     except WheelUnavailable:
-        return pd.DataFrame(dict(**metadata, statistic=observed, status="no_donor_chunk", p=np.nan, draws=0,
+        observed = decoder_score(session, target, pools, method)
+        return pd.DataFrame(dict(location=keys, n_candidates=counts, statistic=observed,
+                                 status="no_donor_chunk", p=np.nan, draws=0,
                                  requested_draws=n_draws))
-    summary = null_summary(observed, np.stack(estimates), tail="upper", movable=moved)
-    return pd.DataFrame(dict(**metadata, **summary))
+    neurons = np.where(np.isfinite(observed), MIN_NEURONS, np.nan) if method == "top10" else counts
+    summary = null_summary(observed, estimates, tail="upper", movable=moved)
+    return pd.DataFrame(dict(location=keys, n_candidates=counts, n_neurons=neurons, **summary))
 
 
 def main():
@@ -218,16 +262,19 @@ def main():
                 path = output / target / f"{file.stem}_{n}_{source.fingerprint[:12]}_{catalog.fingerprint[:12]}.pqt"
                 if path.exists():
                     continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                checkpoint = path.with_suffix(".partial.npz")
                 if is_tuning:
                     frame = tuning(session, source, view, target, n, args.batch)
                 else:
-                    frame = decoding(session, source, view, target, n, args.batch, args.modality, file.stem, args.method)
+                    frame = decoding(session, source, view, target, n, args.batch, args.modality, file.stem,
+                                     args.method, checkpoint=checkpoint)
                 frame = frame.assign(session=sid, probe=file.stem, target=target, catalog_version=VERSION,
                                      catalog_fingerprint=catalog.fingerprint)
-                path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(".tmp")
                 frame.to_parquet(tmp, index=False)
                 tmp.replace(path)
+                checkpoint.unlink(missing_ok=True)
                 print(sid, file.stem, target, len(frame), flush=True)
 
 

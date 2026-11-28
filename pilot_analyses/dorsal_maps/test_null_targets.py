@@ -8,6 +8,9 @@ from numpy.testing import assert_allclose, assert_array_equal
 from scipy.stats import mannwhitneyu
 
 from common import _strata
+from decode_top10 import WheelRanking, select_for_target
+from decode_v2 import WHEEL, ridge
+from gpu_decode import decode_binary, decode_binary_targets
 from null_significance import LABEL, MannWhitney, WheelCorrelation, null_summary
 from null_targets import RECORD_FIELDS, NullCatalog, build_pool, fingerprint, groups, write_npz
 
@@ -112,6 +115,49 @@ class NullTargetTests(unittest.TestCase):
         result = null_summary([0.5, 0.8], [[0.5, np.nan], [0.6, 0.7]], tail="upper")
         assert_allclose(result["p"], [1, np.nan])
         assert_array_equal(result["status"], ["ok", "unscorable_null"])
+
+    def test_batched_wheel_decoder_matches_single_draw(self):
+        rng = np.random.default_rng(5)
+        X = rng.normal(size=(12, 6, 30))
+        targets = rng.normal(size=(9, 12, 6)) + np.arange(6)
+        pools = [np.arange(10), np.arange(30)]
+        for mode in ("speed", "residual"):
+            expected = np.stack([ridge.decode(X, pools, y, target=mode, **WHEEL) for y in targets])
+            actual = ridge.decode_loto_targets(X, pools, targets, lags=WHEEL["lags"], target=mode, batch=4)
+            assert_allclose(actual, expected, atol=1e-10)
+
+    def test_batched_selected_wheel_decoder_matches_single_draw(self):
+        rng = np.random.default_rng(27)
+        X = rng.normal(size=(12, 6, 20))
+        targets = rng.normal(size=(9, 12, 6)) + np.arange(6)
+        pools = [{0: rng.choice(X.shape[-1], 10, replace=False)} for _ in targets]
+        for mode in ("speed", "residual"):
+            expected = np.stack([ridge.decode(X, list(p.values()), y, target=mode, **WHEEL)
+                                 for p, y in zip(pools, targets)])
+            actual = ridge.decode_loto_selected(X, pools, targets, 1, lags=WHEEL["lags"], target=mode)
+            assert_allclose(actual, expected, atol=1e-10)
+
+    def test_batched_wheel_ranking_matches_single_draw(self):
+        rng = np.random.default_rng(21)
+        X = rng.normal(size=(32, 25, 6)).astype(np.float16)
+        speeds = rng.normal(size=(8, 25, 6)).astype(np.float32)
+        pools = [np.arange(18), np.arange(16, 32)]
+        for target in ("wheel", "wheel_trial"):
+            rankings = WheelRanking(X, pools, residual=target == "wheel_trial").select(speeds)
+            for speed, selected in zip(speeds, rankings):
+                expected = select_for_target(dict(X_wheel=X, wheel_y=speed), target, pools)
+                self.assertEqual(selected.keys(), expected.keys())
+                for key in expected:
+                    assert_array_equal(selected[key], expected[key])
+
+    def test_batched_logistic_matches_single_draw(self):
+        rng = np.random.default_rng(2)
+        X = rng.normal(size=(35, 44))
+        labels = np.stack([rng.permutation(np.arange(len(X)) % 2) for _ in range(8)])
+        pools = [{0: rng.choice(X.shape[1], 10, replace=False), 1: np.arange(44)} for _ in labels]
+        expected = [decode_binary(X, list(p.values()), y, roc_auc=True) for p, y in zip(pools, labels)]
+        actual = decode_binary_targets(X, pools, labels, n_locations=2)
+        assert_allclose(actual, expected, atol=1e-10)
 
 
 if __name__ == "__main__":
