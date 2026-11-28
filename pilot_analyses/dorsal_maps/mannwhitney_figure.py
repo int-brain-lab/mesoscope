@@ -77,9 +77,10 @@ def main():
         groups = (activity[left], activity[right])
         for x, (side, values, u) in enumerate(zip((1, -1), groups, (u_left, u_right))):
             color = CHOICE_COLORS[side]
-            ax.vlines(x, values.min(), values.max(), color=color, linewidth=0.8, alpha=0.65, zorder=2)
+            q1, median, q3 = np.percentile(values, [25, 50, 75])
+            ax.vlines(x, q1, q3, color=color, linewidth=0.8, alpha=0.65, zorder=2)
             ax.scatter(x + trial_offsets(values), values, s=5, color=color, alpha=0.42, linewidths=0, zorder=3)
-            ax.hlines(np.median(values), x - 0.31, x + 0.31, color=color, linewidth=1.25, zorder=4)
+            ax.hlines(median, x - 0.31, x + 0.31, color=color, linewidth=1.25, zorder=4)
             symbol = "L" if side == 1 else "R"
             ax.text(x, 1.065, symbol, transform=ax.get_xaxis_transform(), ha="center",
                     color=color, fontsize=8, weight="bold")
@@ -110,7 +111,7 @@ def main():
     captions = [
         "All eligible nonzero-contrast responses from the biased blocks of the full session, stratified by stimulus prior and observed "
         "choice. Red and blue denote left- and right-stimulus trials on a shared firing-rate axis. "
-        "Vertical lines span the minimum to the maximum firing rate, and horizontal ticks mark the medians. "
+        "Vertical lines span the 25th to 75th percentiles, and horizontal ticks mark the medians. "
         "Each dot is the mean firing rate of one trial in the 300\\,ms after stimulus onset. "
         "Dots with identical firing rates are spread horizontally.",
         f"The ccU statistic and its empirical $p$-value from {N_DRAWS:,} conditional permutations.",
