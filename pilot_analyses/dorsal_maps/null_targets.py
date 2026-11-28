@@ -61,17 +61,19 @@ class BinaryRecipe:
         pairs = [ix[:len(ix) // 2 * 2].reshape(-1, 2) for ix in groups(labels["segment"], side, zero)]
         self.pairs = np.concatenate(pairs, axis=0)
 
+    def swapped_pairs(self, draw):
+        rng = rng_for(self.modality, self.session, "choice_feedback", draw)
+        return self.pairs[rng.integers(2, size=len(self.pairs)).astype(bool)]
+
     def batch(self, draws):
         shape = (len(draws), len(self.labels["choice"]))
         side, choice, reward = (np.broadcast_to(self.labels[k], shape).astype(np.int8, copy=True)
                                 for k in ("stim_left", "choice", "reward"))
-        a, b = self.pairs.T
         for i, draw in enumerate(draws):
             rng = rng_for(self.modality, self.session, "stim", draw)
             for ix in self.stim_groups:
                 side[i, ix] = rng.permutation(side[i, ix])
-            swaps = rng_for(self.modality, self.session, "choice_feedback", draw).integers(2, size=len(a)).astype(bool)
-            j, k = a[swaps], b[swaps]
+            j, k = self.swapped_pairs(draw).T
             for target in (choice, reward):
                 target[i, j], target[i, k] = target[i, k], target[i, j]
         return dict(stim_left=side, choice=choice, reward=reward)
