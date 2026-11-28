@@ -152,7 +152,7 @@ For task variables, we use the stratified Mann--Whitney statistic from the BWM s
 For wheel speed we compute Pearson $r$ over the six bins and all trials with finite wheel values. For trial-specific wheel speed, we first subtract the across-trial mean from each bin of both neural activity and speed. We apply that subtraction separately to the observed and each randomized speed target.
 
 \paragraph{Target-specific randomizations.}
-We reconstruct contiguous blocks from the acquisition trial order before applying trial exclusions. Each draw changes the target labels or speed while keeping the aligned neural observations fixed. All probes in a BWM session share the same trial draws. \figref{null_randomization} illustrates the procedure with synthetic data.
+We reconstruct contiguous blocks from the acquisition trial order before applying trial exclusions. Each draw changes the target labels or speed while keeping the aligned neural observations fixed. All probes in a BWM session share the same trial draws. \figref{null_randomization} illustrates the procedure on a segment of a mesoscope session.
 \begin{itemize}
   \item \textbf{Stimulus side.} Within each contiguous block, choice and zero-contrast group, we permute stimulus-side labels. Each trial keeps its contrast magnitude, which is assigned to the shuffled side.
   \item \textbf{Choice and feedback.} Within each contiguous block, empirical stimulus side and zero-contrast group, we pair successive eligible trials in acquisition order. Each disjoint pair independently has a one-half probability of exchanging its choice and feedback labels together. Any unpaired final trial keeps its labels.
