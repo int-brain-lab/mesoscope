@@ -11,7 +11,8 @@ import pandas as pd
 from scipy.stats import mannwhitneyu
 
 from wd_common import COL, NAME, NATURE_DOUBLE_COL_IN, STREAMLINE_MODALITY, panel_label, save_with_caption, style_axes
-from common import REPORT_OUT
+from common import ALPHA, REPORT_OUT
+from conditional_tuning import load_conditional_tuning
 from make_bwm_depth import MAX_DEPTH_PCT
 
 MODS = ("meso", "bwm", STREAMLINE_MODALITY)
@@ -21,15 +22,24 @@ COL = {**COL, STREAMLINE_MODALITY: "tab:pink"}
 
 def main():
     d = pd.read_parquet(REPORT_OUT / "wheel_population.pqt")
+    fractions = []
+    for m in MODS:
+        sessions = d.loc[d.modality.eq(m), "session"]
+        units = load_conditional_tuning(m, ("wheel",), sessions=sessions)
+        valid = units.loc[units.p_wheel.notna()]
+        fraction = valid.p_wheel.lt(ALPHA).groupby(valid.session).mean().rename("frac_significant")
+        fractions.append(fraction.reset_index().assign(modality=m))
+    d = d.merge(pd.concat(fractions), on=["session", "modality"], how="left", validate="one_to_one")
     med = d.groupby("modality").median(numeric_only=True)
-    cnt = d.groupby("modality").size()
+    cnt = d.groupby("modality").frac_significant.count()
     fig, axs = plt.subplots(1, 4, figsize=(NATURE_DOUBLE_COL_IN, 1.9), gridspec_kw=dict(wspace=0.55))
 
     ax = axs[0]
-    bins = np.linspace(0, 0.6, 31)
+    bins = np.linspace(0, 1, 21)
     for m in MODS:
-        ax.hist(d[d.modality == m].frac_pos, bins=bins, color=COL[m], alpha=0.5, density=True, label=NAME[m])
-    ax.set_xlabel("fraction of neurons\nwith $r>0.1$ in both halves")
+        ax.hist(d.loc[d.modality.eq(m), "frac_significant"].dropna(), bins=bins,
+                color=COL[m], alpha=0.5, density=True, label=NAME[m])
+    ax.set_xlabel("fraction of neurons with\nsignificant wheel correlation")
     ax.set_ylabel("density")
     ax.legend(frameon=False, fontsize=5)
     style_axes(ax)
@@ -66,11 +76,11 @@ def main():
     p = lambda c: mannwhitneyu(d[d.modality == "meso"][c].dropna(), d[d.modality == "bwm"][c].dropna()).pvalue  # noqa
     f = lambda m, c: f"{med.loc[m, c]:.2f}"  # noqa: E731
     caps = [
-        "Fraction of neurons per session whose correlation with wheel speed (over all wheel bins) exceeds 0.1 "
-        "in both the even and the odd trials: median "
-        f"{med.loc['meso', 'frac_pos']:.1%} (mesoscope, {cnt['meso']} sessions), "
-        f"{med.loc['bwm', 'frac_pos']:.1%} (BWM isocortex, {cnt['bwm']}), "
-        f"{med.loc[STREAMLINE_MODALITY, 'frac_pos']:.1%} (BWM units within {MAX_DEPTH_PCT}% relative pial depth, "
+        f"Fraction of valid single-neuron tests per session with $p<{ALPHA}$ for raw wheel speed, "
+        "using 3,000 speed chunks from other sessions. Median "
+        f"{med.loc['meso', 'frac_significant']:.1%} (mesoscope, {cnt['meso']} sessions), "
+        f"{med.loc['bwm', 'frac_significant']:.1%} (BWM isocortex, {cnt['bwm']}), "
+        f"{med.loc[STREAMLINE_MODALITY, 'frac_significant']:.1%} (BWM units within {MAX_DEPTH_PCT}% relative pial depth, "
         f"{cnt[STREAMLINE_MODALITY]}).".replace("%", "\\%"),
         "Correlation with wheel speed in the odd trials of the mean z-scored activity of the 10 neurons that "
         "correlate best on the even trials, against the number of neurons in the session (one dot per session).",
@@ -82,7 +92,7 @@ def main():
         f"{f('meso', 'r_top10_trial')} vs {f('bwm', 'r_top10_trial')} (all neurons), "
         f"{f('meso', 'r_top10_trial_match')} vs {f('bwm', 'r_top10_trial_match')} (30 neurons).",
     ]
-    intro = ("Replicable wheel-speed correlations and held-out scores for the highest-ranked units. "
+    intro = ("Significant single-neuron wheel correlations and held-out scores for the highest-ranked units. "
              "The population comparisons use whole sessions and random samples of 30 neurons. "
              "Sessions have $\\geq$30 neurons and $\\geq$50 trials.")
     save_with_caption(fig, REPORT_OUT / "fig3_population", caps, "wd2_population", intro=intro)

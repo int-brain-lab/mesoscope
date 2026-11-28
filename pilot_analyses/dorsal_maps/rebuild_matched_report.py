@@ -73,6 +73,7 @@ def main():
     if not (REPORT_OUT / "wheel_population.pqt").exists():
         run("population.py", cwd=WHEEL)
     run("fig_population.py", cwd=WHEEL)
+    run("randomization_figure.py")
     run("build_report_v7.py")
 
 

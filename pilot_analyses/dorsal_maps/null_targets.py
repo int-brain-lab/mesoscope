@@ -13,7 +13,6 @@ import pandas as pd
 
 from common import FEATURE_ROOT, REPORT_OUT, VARIABLES, trial_labels, trial_mask
 from decode_v2 import MIN_TRIALS, apply_coverage, excluded_sessions
-from pca_timecourses import LocalMeso
 from sessions import LABEL_KEYS, session_files
 
 
@@ -116,6 +115,8 @@ def source_trials(modality, session, collection, subjects, cached, bwm_path):
                 continue
     one = ONE(base_url="https://alyx.internationalbrainlab.org", silent=True, cache_rest=None)
     if subjects is not None and modality == "meso":
+        from pca_timecourses import LocalMeso
+
         try:
             path = one.eid2path(session)
             if path is not None:

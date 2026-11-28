@@ -47,7 +47,7 @@ Here we decode stimulus side, choice, feedback and wheel speed from IBL mesoscop
 \input{figures/decoding_top10}
 
 \paragraph{Single-neuron tuning.}
-\figref{tuning} separates wheel correlations that include the movement-locked time course from correlations after removing the average time courses of both wheel speed and neural activity. Across eligible session--hexagon pairs or probes, the mean fraction of significant raw wheel correlations was 35\% in mesoscope, 69\% in full BWM, and 66\% in filtered BWM. For trial-specific tuning the corresponding fractions were 20\%, 44\%, and 43\%. The three task panels use within-block label permutations.
+\figref{tuning} shows the fraction of neurons significant against target-specific randomizations. Raw wheel correlations include the movement-locked time course. Trial-specific correlations remove the average time course from both wheel speed and neural activity. Across eligible mesoscope session--hexagon pairs, full-depth BWM probes, and depth-filtered BWM probes, the mean fractions significant for raw wheel speed were 17.3\%, 21.6\%, and 19.1\%, respectively. For trial-specific wheel speed, the corresponding fractions were 16.7\%, 20.9\%, and 18.6\%.
 
 \input{figures/tuning}
 
@@ -63,7 +63,7 @@ Here we decode stimulus side, choice, feedback and wheel speed from IBL mesoscop
 
 \FloatBarrier
 \paragraph{Wheel-speed tuning and cortical layer.}
-The tuning maps quantify significant wheel correlations. \figref{population} separately measures positive even- and odd-trial correlations and held-out prediction from the best-ranked units. These quantities capture different aspects of the wheel response.
+The tuning maps and layer profiles quantify significant wheel correlations. \figref{population}a summarizes the same single-neuron test by session, and panels b--d measure held-out correlations for the best-ranked units.
 
 Figure~\ref{fig:depth} shows tuning and decoding in pooled Beryl VISa and VISam (coverage in \figref{mos_selection}). With 10 units per decoder, BWM contributed 3, 4, 27, and 16 sessions in L2/3, L4, L5, and L6, respectively. One BWM session qualified in every layer. The bottom row shows its decoding scores.
 
@@ -147,15 +147,18 @@ Stimulus windows run from 0 to 300\,ms after stimulus onset, choice windows run 
 \paragraph{Averaging.}
 Mesoscope maps average eligible sessions equally within each hexagon. BWM maps show individual probes. Headline numbers average over the matched session--hexagon pairs or insertions. Tuning fractions use only neurons with valid tests, with a minimum of ten valid neurons per observation.
 
-\paragraph{Single-neuron tuning test.}
-\begin{itemize}
-  \item The BWM single-cell test~[4] (\texttt{single\_cell\_stats}, re-implemented on the GPU; Supplementary notes), applied to the same windows. Mann--Whitney $U$ statistics compare the two conditions within strata (block $\times$ choice for stimulus side, block $\times$ stimulus side for choice and feedback), summed and normalised.
-  \item The null distribution comes from 3{,}000 permutations of the condition labels within consecutive blocks, and $p$ is the rank of the observed statistic. Zero-contrast trials do not enter this test.
-  \item Sessions without biased blocks (55 mesoscope sessions) are tested within their single 0.5 block. Neurons that cannot be tested are left out of the fractions.
-\end{itemize}
+\paragraph{Single-neuron statistics.}
+For task variables, we use the stratified Mann--Whitney statistic from the BWM single-cell analysis~[4]. We compare nonzero-contrast trials within stimulus-prior level and choice for stimulus side, and within stimulus-prior level and empirical stimulus side for choice and feedback. We sum the smaller of the two complementary $U$ statistics in each stratum and divide by the sum of the corresponding cross-class trial-pair counts. Sessions with biased blocks use the 0.2 and 0.8 prior levels. Sessions with only unbiased trials use the 0.5 prior level.
+For wheel speed we compute Pearson $r$ over the six bins and all trials with finite wheel values. For trial-specific wheel speed, we first subtract the across-trial mean from each bin of both neural activity and speed. We apply that subtraction separately to the observed and each randomized speed target.
 
-\paragraph{Single-neuron wheel tuning.}
-We estimate Pearson correlation across the six wheel bins and all eligible trials. Trial-specific correlations subtract the mean neural activity and mean wheel speed for each bin. For each estimate, we draw 3,000 bootstrap samples of contiguous 10-trial blocks, retaining all wheel bins together and recomputing the bin means within each trial-specific resample. We count a neuron as significant when its two-sided 95\% interval excludes zero.
+\paragraph{Target-specific randomizations.}
+We reconstruct contiguous blocks from the acquisition trial order before applying trial exclusions. Each draw changes the target labels or speed while keeping the aligned neural observations fixed. All probes in a BWM session share the same trial draws. \figref{null_randomization} illustrates the procedure with synthetic data.
+\begin{itemize}
+  \item \textbf{Stimulus side.} Within each contiguous block, choice and zero-contrast group, we permute stimulus-side labels. Each trial keeps its contrast magnitude, which is assigned to the shuffled side.
+  \item \textbf{Choice and feedback.} Within each contiguous block, empirical stimulus side and zero-contrast group, we pair successive eligible trials in acquisition order. Each disjoint pair independently has a one-half probability of exchanging its choice and feedback labels together. Any unpaired final trial keeps its labels.
+  \item \textbf{Wheel speed.} We concatenate the eligible finite wheel trials of other sessions in the same modality in a seeded donor order, keeping trials in order within each donor. We sample a uniformly chosen contiguous chunk of the same length as the recipient trial set. Chunks may span donor boundaries. Each trial retains all six bins, and raw and trial-specific wheel speed use the same donor chunk for each draw.
+\end{itemize}
+For each single-neuron test we use 3{,}000 draws. The empirical $p$-value is $(1+k)/(1+3{,}000)$, where $k$ counts null statistics at least as extreme as the observed value, including ties. Extremeness is smaller stratified $U$ for task targets and larger absolute $r$ for wheel targets. Fractions count neurons with unadjusted $p<0.05$ among valid tests. Tests without a valid statistic or a movable target are omitted.
 
 \paragraph{Region and session variance (\figref{region_variance}).}
 \begin{itemize}
@@ -209,6 +212,7 @@ Depth coverage and its effect on the number of eligible BWM insertions are shown
 \input{figures/mos_selection}
 \IfFileExists{figures/pca_meso_maps.tex}{\input{figures/pca_meso_maps}}{}
 \IfFileExists{figures/pca_meso_shared_basis.tex}{\input{figures/pca_meso_shared_basis}}{}
+\input{figures/null_randomization}
 
 \FloatBarrier
 \subsection*{Supplementary notes}
@@ -216,7 +220,6 @@ Depth coverage and its effect on the number of eligible BWM insertions are shown
 \paragraph{Session permutation controls.}
 Per-target session control results are in \texttt{region\_variance\_stats.csv}.
 \begin{itemize}
-  \item \textbf{Tuning $p$-values.} \texttt{mpciROIs.taskTunedP} is not on Alyx and the BWM single-cell $p$-values are not in the public aggregates, so both modalities use a GPU re-implementation of the BWM single-cell test (\texttt{brainwidemap} \texttt{single\_cell\_stats}). On a 60-neuron check it agreed with the original code on $p < 0.05$ for 97--100\% of neurons. The official $p$-values can be swapped in if someone has the files.
   \item \textbf{Mesoscope region labels.} These are the latest labels on Alyx. Only 25 of 165 sessions have histology-registered labels; the rest use the estimate.
   \item \textbf{Sessions.} 151 of 165 canonical mesoscope sessions. Nine (SP072, SP075, SP076) have no region or position data on Alyx, three have timestamp mismatches, and two have task--imaging clock offsets. BWM: 2023 release, 351 insertions in 288 sessions, good units only.
   \item \textbf{Code.} \href{https://github.com/int-brain-lab/mesoscope/tree/dorsal-maps/pilot_analyses/dorsal_maps}{\texttt{int-brain-lab/mesoscope}, \texttt{pilot\_analyses/dorsal\_maps}} (branch \texttt{dorsal-maps}), with a README listing the pipeline and choices; this report is built by \texttt{build\_report\_v7.py}.

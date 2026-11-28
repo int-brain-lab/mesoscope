@@ -217,6 +217,12 @@ memory use while scoring a batch.
 These outputs are separate from the existing report tables. The wheel
 significance test uses absolute correlation for tuning and held-out R² for decoding.
 
+Figures 3, 5, 6 and 8 read the 3,000-draw single-unit outputs. Generate tuning
+for `meso`, `bwm` and `bwm_pial50pct` before rebuilding those figures. To
+refresh the report panels from existing results, run `maps_v2.py --tuning-only`,
+`depth_profile.py` for each region, and `../wheel_decoding2/fig_population.py`.
+Run `randomization_figure.py` for the supplementary schematic.
+
 ## Choices and caveats
 
 - **Data.** Meso uses 153 of the 165 sessions in `canonical_sessions.txt`.

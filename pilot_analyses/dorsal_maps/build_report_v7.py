@@ -43,6 +43,7 @@ FIGURES = {  # key in main.tex: output stem (path without suffix)
     "rasters": WD2 / "fig1_rasters",
     "checks": WD2 / "fig2_checks",
     "population": MATCHED / "fig3_population",
+    "null_randomization": MATCHED / "randomization",
 }
 WHEEL_FIGURES = {"rasters", "checks"}
 OPTIONAL_FIGURES = {"pca_meso_maps", "pca_meso_shared_basis"}

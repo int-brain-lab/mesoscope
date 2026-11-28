@@ -16,15 +16,15 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 from common import ALPHA, OUT, VARIABLES, bin_neurons, top_regions
+from conditional_tuning import load_conditional_tuning
 from decode_bwm_depth import (
     LAYERS, MOTOR, MOTOR_AP_LIMIT_MM, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
-    cohort_stem, layer_units, score_path, unit_layers,
+    layer_units, score_path, unit_layers,
 )
 from decode_probe import XYZ, probe_centroids
-from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, apply_coverage, excluded_sessions
+from decode_v2 import MIN_TRIALS, OUT_V2, TARGETS, excluded_sessions
 from maps import hexmap, outline, style_map
 from plotstyle import NATURE_DOUBLE_COL_IN, NATURE_ONEHALF_COL_IN, panel_label, save_with_caption, style_axes
-from sessions import load_session
 
 
 PANEL_TARGETS = VARIABLES + ("wheel",)
@@ -35,18 +35,6 @@ MESO_COLOR = "tab:green"
 N_BOOTSTRAP = 10_000
 
 
-def wheel_frac(X, y):
-    """Per neuron: r > 0.1 with wheel speed on both even and odd trials."""
-    def corr(Xs, ys):
-        A = Xs.reshape(len(Xs), -1)
-        A = A - A.mean(1, keepdims=True)
-        b = ys.reshape(-1) - ys.mean()
-        den = np.linalg.norm(A, axis=1) * np.linalg.norm(b)
-        return np.where(den > 0, A @ b / np.where(den > 0, den, 1), np.nan)
-    ev, od = slice(0, None, 2), slice(1, None, 2)
-    return (corr(X[:, ev], y[ev]) > 0.1) & (corr(X[:, od], y[od]) > 0.1)
-
-
 def wilson(k, n, z=1.96):
     p = k / n
     c = (p + z ** 2 / (2 * n)) / (1 + z ** 2 / n)
@@ -54,40 +42,16 @@ def wilson(k, n, z=1.96):
     return c - h, c + h
 
 
-def collect_wheel(cohorts):
-    rows = []
-    for modality, (groups, units) in cohorts.items():
-        for sid, pool in units.groupby("session", sort=False):
-            session = load_session(groups[sid])
-            wheel = {
-                "choice": session["choice"], "wheel_y": session["wheel_y"],
-                "X_wheel": session["X_wheel"][pool.unit.to_numpy()],
-            }
-            wheel = apply_coverage(sid, wheel, modality)
-            X = wheel["X_wheel"].astype(np.float64)
-            y = wheel["wheel_y"].astype(np.float64)
-            ok = X.reshape(len(X), -1).std(1) > 0
-            if ok.any():
-                rows.append(pool.loc[ok].assign(modality=modality, wheel=wheel_frac(X[ok], y)))
-    return pd.concat(rows, ignore_index=True)
-
-
-def tuning_flags(modality, units, wheel, areas):
-    columns = ["session", "atlas_id", *(f"p_{v}" for v in VARIABLES)]
-    tun = pd.read_parquet(OUT_V2 / f"tuning_{modality}.pqt", columns=columns,
-                          filters=[("session", "in", units.session.unique().tolist())])
-    tun["unit"] = tun.groupby("session", sort=False).cumcount()
+def tuning_flags(modality, units, areas):
+    tun = load_conditional_tuning(modality, PANEL_TARGETS, sessions=units.session.unique())
     tun = units.merge(tun, on=["session", "unit"], how="left", validate="one_to_one")
     if tun.atlas_id.isna().any() or not unit_layers(
         tun.atlas_id.to_numpy(), BrainRegions(), modality, areas
     ).eq(tun.layer).all():
         raise ValueError(f"Tuning cache does not match the {modality} unit layers.")
-    for v in VARIABLES:
+    for v in PANEL_TARGETS:
         p = tun[f"p_{v}"]
         tun[v] = np.where(p.notna(), p.lt(ALPHA), np.nan)
-    tun = tun.merge(wheel[["session", "unit", "wheel"]], on=["session", "unit"],
-                    how="left", validate="one_to_one")
-    tun["wheel"] = tun.wheel.astype(float)
     return tun
 
 
@@ -194,13 +158,7 @@ def load_data(areas):
             region = " --region mos" if areas == MOTOR else ""
             raise ValueError(f"Decoder settings changed. Run python decode_bwm_depth.py{region}{args}.")
     cohorts = {m: layer_units(m, areas) for m in ("bwm", "meso")}
-    wheel_cache = OUT_V2 / f"report_v7_{cohort_stem(areas)}_layer_wheel.pqt"
-    if wheel_cache.exists():
-        wheel = pd.read_parquet(wheel_cache)
-    else:
-        wheel = collect_wheel(cohorts)
-        wheel.to_parquet(wheel_cache, index=False)
-    bwm_t, meso_t = (tuning_flags(m, cohort[1], wheel.loc[wheel.modality == m], areas)
+    bwm_t, meso_t = (tuning_flags(m, cohort[1], areas)
                      for m, cohort in cohorts.items())
     return bwm, meso, bwm_t, meso_t
 
@@ -352,10 +310,10 @@ def main(areas=REGIONS):
     n_matched = matched.index.get_level_values("session").nunique()
     matched_subject = "the BWM session" if n_matched == 1 else f"each of the {n_matched} BWM sessions"
     caps = [
-        f"Fraction of BWM units tuned to stimulus side ($p<{ALPHA}$). "
-        "Bands show 95\\,\\% Wilson intervals.",
+        f"Fraction of BWM units tuned to stimulus side ($p<{ALPHA}$ against 3,000 target-specific null draws). "
+        "This criterion applies to all four tuning panels. Bands show 95\\,\\% Wilson intervals.",
         "Choice.", "Feedback.",
-        "Replicable wheel-speed correlation ($r>0.1$ in both even and odd trials).",
+        "Significant raw wheel-speed correlation against speed chunks from other sessions.",
         f"Mean held-out stimulus-side ROC-AUC after {N_DRAWS} random draws of {N_UNITS} units per eligible "
         "session and layer, sampled without replacement within each draw. We used identical folds "
         "across layers for each target within a session and weighted sessions equally. "

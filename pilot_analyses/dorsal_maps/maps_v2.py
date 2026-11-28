@@ -11,6 +11,7 @@ from matplotlib.colors import BoundaryNorm, LogNorm, Normalize
 from matplotlib.ticker import LogLocator
 
 from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
+from conditional_tuning import load_conditional_tuning
 from controls2 import SUBJ, opacity
 from decode_probe import XYZ, probe_centroids, probe_output
 from decode_top10 import centroid_output, top10_output
@@ -141,7 +142,7 @@ def plot_maps(per, titles, units, chance, stem, captions, intro, cmap, *, figure
         shutil.copyfile(pdf, REPORT_FIGURES / pdf.name)
 
 
-def load_tuning():
+def load_coverage():
     meso = pd.read_parquet(OUT_V2 / "tuning_meso.pqt")
     bwm = pd.read_parquet(OUT_V2 / "tuning_bwm.pqt")
     bwm["depth_pct"] = streamline_depth_percent(bwm[["x", "y", "z"]].to_numpy())
@@ -157,12 +158,8 @@ def tuning_observations(cohorts):
         key = ["session", "hex" if m == "meso" else "pid"]
         frames = []
         for t in TARGETS:
-            if t in VARIABLES:
-                p = df[f"p_{t}"]
-                valid, sig = p.notna(), p.lt(ALPHA)
-            else:
-                lo, hi = df[f"lo_{t}"], df[f"hi_{t}"]
-                valid, sig = lo.notna() & hi.notna(), lo.gt(0) | hi.lt(0)
+            p = df[f"p_{t}"]
+            valid, sig = p.notna(), p.lt(ALPHA)
             g = df.loc[valid, key].assign(significant=sig.loc[valid]).groupby(key).significant.agg(
                 n_valid="count", n_significant="sum").reset_index()
             g = g.loc[g.n_valid.ge(MIN_NEURONS)]
@@ -332,7 +329,18 @@ def main(cmap=REPORT_CMAP, *, regional_contrast=False, decoding_only=False):
         if not regional_contrast:
             summary_figure(full, top)
         return
-    cohorts = load_tuning()
+    tuning_figure(cmap, regional_contrast=regional_contrast)
+    if regional_contrast:
+        return
+    coverage_figure(load_coverage())
+    summary_figure(full, top)
+    windows_figure(OUT_V2)
+
+
+def tuning_figure(cmap=REPORT_CMAP, *, regional_contrast=False):
+    titles = [TITLE[t] for t in TARGETS]
+    captions = [t.replace("\n", " ") + "." for t in titles]
+    cohorts = {modality: load_conditional_tuning(modality) for modality in ROWS}
     tuning = tuning_observations(cohorts)
     if not regional_contrast:
         pd.concat([v.assign(modality=k) for k, v in tuning.items()]).to_csv(
@@ -341,16 +349,11 @@ def main(cmap=REPORT_CMAP, *, regional_contrast=False, decoding_only=False):
     plot_maps(tuning_maps, titles, ["fraction significant"] * 5, dict.fromkeys(TARGETS, 0),
               "v2_tuning", captions,
               f"{geometry()} Each observation needs at least {MIN_NEURONS} valid tests. Mesoscope fractions "
-              "are averaged equally across sessions. Task tests use within-block permutation tests ($p<0.05$). "
-              "Wheel tests use two-sided 95\\,\\% Pearson intervals from 3,000 resamples of contiguous "
-              "10-trial blocks. Trial-specific tuning first removes the mean profile of each signal.", cmap,
+              "are averaged equally across sessions. Significant units have $p<0.05$ against 3,000 target-specific "
+              "null draws. Task targets use conditional permutations or pair swaps. Wheel targets use speed "
+              "from other sessions. Trial-specific tuning subtracts the mean time course of each signal.", cmap,
               figure_number=3 if regional_contrast else None,
               scales=regional_scales(tuning_maps) if regional_contrast else None)
-    if regional_contrast:
-        return
-    coverage_figure(cohorts)
-    summary_figure(full, top)
-    windows_figure(OUT_V2)
 
 
 if __name__ == "__main__":
@@ -359,11 +362,14 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--coverage-only", action="store_true", help="Rebuild only the coverage figure.")
     mode.add_argument("--decoding-only", action="store_true", help="Rebuild only the decoding maps and their summary.")
+    mode.add_argument("--tuning-only", action="store_true", help="Rebuild only the single-unit tuning maps.")
     parser.add_argument("--regional-contrast", action="store_true", help="Save standalone maps with local color scales.")
     args = parser.parse_args()
     if args.coverage_only:
         if args.regional_contrast:
             parser.error("--regional-contrast applies to the main maps")
-        coverage_figure(load_tuning())
+        coverage_figure(load_coverage())
+    elif args.tuning_only:
+        tuning_figure(args.cmap, regional_contrast=args.regional_contrast)
     else:
         main(args.cmap, regional_contrast=args.regional_contrast, decoding_only=args.decoding_only)
