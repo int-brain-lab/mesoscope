@@ -1,33 +1,32 @@
-"""Show full-session ccU for a stimulus-side-tuned BWM unit."""
+"""Show full-session ccU for a stimulus-side-tuned mesoscope neuron."""
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import MultipleLocator
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
 
 from common import ALPHA, REPORT_OUT, _strata
-from decode_v2 import BINARY
+from decode_v2 import BINARY, apply_coverage
 from null_targets import N_DRAWS, ROOT, NullCatalog
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption
 from randomization_figure import CHOICE_COLORS
 from sessions import load_session, session_files
 
 
-SESSION = "1ec23a70-b94b-4e9c-a0df-8c2151da3761"
-PROBE = "91fb4ed3-ee27-4d7e-ba5d-f61202ed9884"
-UNIT = 12  # zero-based feature row on PROBE
+SESSION = "c14efa12-5931-490b-b445-3552044a9c54"
+UNIT = 7057  # zero-based feature row within the session
 BLOCK_COLORS = {0.2: "#ead6ee", 0.8: "#d5e3f0"}
 
 
 def example():
-    catalog = NullCatalog("bwm")
+    catalog = NullCatalog("meso")
     source = catalog.session(SESSION)
-    path, = (p for p in session_files("bwm", report=True)[SESSION] if p.stem == PROBE)
-    session = load_session([path])
+    path, = session_files("meso", report=True)[SESSION]
+    session = apply_coverage(SESSION, load_session([path]), "meso")
     source.validate(session, source.view())
-    tests = ROOT / "significance" / "tuning" / "bwm" / "unit" / "stim"
-    name = f"{PROBE}_{N_DRAWS}_{source.fingerprint[:12]}_{catalog.fingerprint[:12]}.pqt"
+    tests = ROOT / "significance" / "tuning" / "meso" / "unit" / "stim"
+    name = f"{path.stem}_{N_DRAWS}_{source.fingerprint[:12]}_{catalog.fingerprint[:12]}.pqt"
     row = pd.read_parquet(tests / name).set_index("unit").loc[UNIT]
     if row.status != "ok" or row.draws != N_DRAWS or not row.p < ALPHA:
         raise ValueError("The example unit must have a significant full-session stimulus-side test.")
@@ -43,11 +42,12 @@ def summarize(activity, left, right):
     return u_left, pairs - u_left, pairs
 
 
-def trial_offsets(values):
-    """Spread equal firing rates horizontally while preserving exact y values."""
-    offsets = np.zeros(len(values))
+def trial_offsets(values, rng):
+    """Spread trial dots horizontally while preserving exact activity values."""
+    offsets = rng.uniform(-0.27, 0.27, len(values))
     _, groups, counts = np.unique(values, return_inverse=True, return_counts=True)
-    for group, count in enumerate(counts):
+    for group in np.flatnonzero(counts > 1):
+        count = counts[group]
         span = min(0.27, 0.023 * (count - 1))
         offsets[groups == group] = np.linspace(-span, span, count)
     return offsets
@@ -62,8 +62,11 @@ def main():
     eligible = np.logical_or.reduce([left | right for _, _, left, right in strata])
     fig, axes = plt.subplots(1, 4, sharey=True, figsize=(NATURE_DOUBLE_COL_IN, 4.35))
     fig.subplots_adjust(left=0.12, right=0.98, top=0.79, bottom=0.30, wspace=0.23)
-    axes[0].set_ylim(-0.8, activity[eligible].max() + 1)
-    axes[0].yaxis.set_major_locator(MultipleLocator(5))
+    low, high = activity[eligible].min(), activity[eligible].max()
+    pad = 0.04 * (high - low)
+    axes[0].set_ylim(low - pad, high + pad)
+    axes[0].yaxis.set_major_locator(MaxNLocator(nbins=5))
+    rng = np.random.default_rng(0)
 
     minima, pair_counts = [], []
     for i, (ax, (prior, choice, left, right)) in enumerate(zip(axes, strata)):
@@ -79,7 +82,7 @@ def main():
             color = CHOICE_COLORS[side]
             q1, median, q3 = np.percentile(values, [25, 50, 75])
             ax.vlines(x, q1, q3, color=color, linewidth=0.8, alpha=0.65, zorder=2)
-            ax.scatter(x + trial_offsets(values), values, s=5, color=color, alpha=0.42, linewidths=0, zorder=3)
+            ax.scatter(x + trial_offsets(values, rng), values, s=5, color=color, alpha=0.42, linewidths=0, zorder=3)
             ax.hlines(median, x - 0.31, x + 0.31, color=color, linewidth=1.25, zorder=4)
             symbol = "L" if side == 1 else "R"
             ax.text(x, 1.065, symbol, transform=ax.get_xaxis_transform(), ha="center",
@@ -95,7 +98,7 @@ def main():
         ax.grid(axis="y", color="0.91", linewidth=0.5)
         ax.tick_params(axis="y", left=i == 0, labelleft=i == 0, length=2, labelsize=7)
         if i == 0:
-            ax.set_ylabel("Mean firing rate (spikes/s)", fontsize=8)
+            ax.set_ylabel("Mean deconvolved activity (a.u.)", fontsize=8)
             panel_label(ax, "a", x=-0.50, y=1.15)
         for spine in ax.spines.values():
             spine.set_visible(False)
@@ -110,15 +113,15 @@ def main():
 
     captions = [
         "All eligible nonzero-contrast responses from the biased blocks of the full session, stratified by stimulus prior and observed "
-        "choice. Red and blue denote left- and right-stimulus trials on a shared firing-rate axis. "
+        "choice. Red and blue denote left- and right-stimulus trials. "
         "Vertical lines span the 25th to 75th percentiles, and horizontal ticks mark the medians. "
-        "Each dot is the mean firing rate of one trial in the 300\\,ms after stimulus onset. "
-        "Dots with identical firing rates are spread horizontally.",
+        "Each dot is the mean deconvolved activity on one trial in the 300\\,ms after stimulus onset. "
+        "Dots are spread horizontally for readability.",
         f"The ccU statistic and its empirical $p$-value from {N_DRAWS:,} conditional permutations.",
     ]
     save_with_caption(fig, REPORT_OUT / "mannwhitney_tuning", captions, "mannwhitney_tuning",
-                      intro=f"Full-session stimulus-side tuning for one BWM unit (session {SESSION[:8]}, "
-                            f"probe {PROBE[:8]}, unit row {UNIT}).")
+                      intro=f"Full-session stimulus-side tuning for one mesoscope neuron (session {SESSION[:8]}, "
+                            f"ROI feature row {UNIT}).")
     plt.close(fig)
 
 
