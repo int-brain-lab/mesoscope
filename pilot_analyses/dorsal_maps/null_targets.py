@@ -65,14 +65,20 @@ class BinaryRecipe:
         rng = rng_for(self.modality, self.session, "choice_feedback", draw)
         return self.pairs[rng.integers(2, size=len(self.pairs)).astype(bool)]
 
+    def stimulus_sources(self, draw):
+        """Return the source trial index for each permuted stimulus-side label."""
+        sources = np.arange(len(self.labels["stim_left"]))
+        rng = rng_for(self.modality, self.session, "stim", draw)
+        for group in self.stim_groups:
+            sources[group] = rng.permutation(group)
+        return sources
+
     def batch(self, draws):
         shape = (len(draws), len(self.labels["choice"]))
         side, choice, reward = (np.broadcast_to(self.labels[k], shape).astype(np.int8, copy=True)
                                 for k in ("stim_left", "choice", "reward"))
         for i, draw in enumerate(draws):
-            rng = rng_for(self.modality, self.session, "stim", draw)
-            for ix in self.stim_groups:
-                side[i, ix] = rng.permutation(side[i, ix])
+            side[i] = self.labels["stim_left"][self.stimulus_sources(draw)]
             j, k = self.swapped_pairs(draw).T
             for target in (choice, reward):
                 target[i, j], target[i, k] = target[i, k], target[i, j]
