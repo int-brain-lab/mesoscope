@@ -84,28 +84,33 @@ def task_markers(ax, labels, title, contrast_levels, contrast, updates=None, pai
     ax.set_xticks(trial_ticks(len(trials)))
     ax.tick_params(axis="x", labelbottom=updates is not None, labelsize=6)
     if updates is not None:
-        ax.set_xlabel("Retained trial in example", fontsize=7)
+        ax.set_xlabel("Trial", fontsize=7)
     ax.tick_params(length=0, pad=3)
     ax.set_title(title, loc="left", fontsize=8, pad=4)
     for spine in ax.spines.values():
         spine.set_visible(False)
 
 
+def panel_heading(ax, letter, title):
+    ax.text(0, 1.34, title, transform=ax.transAxes, fontsize=10, fontweight="bold", va="bottom")
+    panel_label(ax, letter, x=-0.33, y=1.34)
+
+
 def main():
     labels, stimulus, joint, pairs, chunk, seams = example()
     n = len(labels["choice"])
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 5.9))
-    grid = fig.add_gridspec(2, 2, left=0.14, right=0.98, top=0.89, bottom=0.075,
+    grid = fig.add_gridspec(2, 2, left=0.14, right=0.98, top=0.86, bottom=0.075,
                            hspace=0.43, wspace=0.37)
     observed_contrast = labels["c_L"] + labels["c_R"]
     magnitudes = np.unique(observed_contrast[observed_contrast > 0])
     levels = np.r_[-magnitudes[::-1], 0, magnitudes]
     colors = ListedColormap(CONTRAST_CMAP(np.linspace(0, 1, len(levels))))
     contrast = ScalarMappable(norm=BoundaryNorm(np.arange(len(levels) + 1) - 0.5, len(levels)), cmap=colors)
-    legend = fig.add_axes((0.30, 0.95, 0.53, 0.015))
+    legend = fig.add_axes((0.38, 0.951, 0.36, 0.010))
     bar = fig.colorbar(contrast, cax=legend, orientation="horizontal", ticks=np.arange(len(levels)))
     bar.set_ticklabels([f"{100 * abs(v):g}{'L' if v < 0 else 'R'}" if v else "0" for v in levels])
-    bar.ax.tick_params(labelsize=6, length=2, pad=1)
+    bar.ax.tick_params(labelsize=5.5, length=1.5, pad=1)
     bar.outline.set_visible(False)
     bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
     for col, title, letter, updates, swaps in (
@@ -114,9 +119,9 @@ def main():
     ):
         panel = grid[0, col].subgridspec(2, 1, hspace=0.42)
         observed = fig.add_subplot(panel[0])
-        task_markers(observed, labels, f"{title} · observed", levels, contrast)
+        panel_heading(observed, letter, title)
+        task_markers(observed, labels, "Observed trials", levels, contrast)
         task_markers(fig.add_subplot(panel[1]), labels, "Random draw", levels, contrast, updates, swaps)
-        panel_label(observed, letter, x=-0.33, y=1.13)
     actual = labels["wheel_y"]
     raw_scale = dict(vmin=0, vmax=max(actual.max(), chunk.max()), cmap="viridis")
     residual = [x - x.mean(axis=0, keepdims=True) for x in (actual, chunk)]
@@ -130,7 +135,7 @@ def main():
         for row, image in enumerate(pair):
             ax = fig.add_subplot(panel[row])
             ax.imshow(image.T, aspect="auto", interpolation="nearest", **style)
-            title = "Donor chunk" if row else f"{name} · observed"
+            title = "Imposter session" if row else "Observed trials"
             ax.set_title(title, loc="left", fontsize=8, pad=4)
             ticks = trial_ticks(n)
             ax.set_xticks(ticks - 1, ticks, fontsize=6)
@@ -139,10 +144,10 @@ def main():
             if row:
                 for seam in seams:
                     ax.axvline(seam - 0.5, color="white", linewidth=1, linestyle="--")
-                ax.set_xlabel("Retained trial in example", fontsize=7)
+                ax.set_xlabel("Trial", fontsize=7)
             else:
                 ax.tick_params(labelbottom=False)
-                panel_label(ax, letter, x=-0.33, y=1.13)
+                panel_heading(ax, letter, name)
             for spine in ax.spines.values():
                 spine.set_visible(False)
     caps = [
@@ -156,10 +161,11 @@ def main():
         "The same observed trials and a joint choice and feedback null draw. Pairs consist of successive trials "
         "within each block, empirical stimulus side and zero-contrast group. Double-headed arrows mark the pairs "
         "selected to swap. Circles mark changed choice and feedback labels.",
-        "Replace all six wheel bins per trial with a contiguous chunk from concatenated same-modality donor sessions. "
+        "An imposter session replaces all six wheel bins per trial with a contiguous chunk from concatenated "
+        "same-modality donor sessions. "
         "Lighter colors show higher speeds. The dashed line marks a donor boundary.",
-        "Subtract each bin's across-trial mean from the observed and donor matrices separately. "
-        "Red and blue indicate positive and negative deviations. Both wheel targets use the same donor chunk.",
+        "Subtract each bin's across-trial mean from the observed and imposter matrices separately. "
+        "Red and blue indicate positive and negative deviations. Both wheel targets use the same imposter session.",
     ]
     save_with_caption(fig, REPORT_OUT / "randomization", caps, "null_randomization",
                       intro="Target-specific null draws illustrated on a segment of a mesoscope recording.")
