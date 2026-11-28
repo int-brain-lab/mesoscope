@@ -1,7 +1,7 @@
 """Illustrate conditional null targets on an example mesoscope session."""
 import matplotlib.pyplot as plt
 from matplotlib.cm import ScalarMappable
-from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
+from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColormap, TwoSlopeNorm
 from matplotlib.patches import Rectangle
 import numpy as np
 
@@ -13,12 +13,9 @@ from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption
 SESSION = "1552bad3-36a9-481e-be69-ffd2b6be0a87"
 FIRST_TRIAL, LAST_TRIAL = 466, 532  # one-based acquisition trial numbers
 TASK_DRAW, WHEEL_DRAW = 0, 26
-CONTRAST = ScalarMappable(
-    norm=Normalize(-1, 1),
-    cmap=LinearSegmentedColormap.from_list("signed_contrast", [
-        (0, "#78151d"), (0.375, "#c75c51"), (0.5, "#9b9b9b"), (0.625, "#578fb9"), (1, "#174579"),
-    ]),
-)
+CONTRAST_CMAP = LinearSegmentedColormap.from_list("signed_contrast", [
+    (0, "#78151d"), (0.375, "#c75c51"), (0.5, "#9b9b9b"), (0.625, "#578fb9"), (1, "#174579"),
+])
 
 
 def example():
@@ -39,7 +36,7 @@ def example():
     return labels, stimulus, joint, chunk, seams
 
 
-def task_markers(ax, labels, title, letter, updates=None, focus=()):
+def task_markers(ax, labels, title, letter, contrast_levels, contrast, updates=None, focus=()):
     shown = labels | (updates or {})
     trials = labels["acquisition"] + 1
     split = np.flatnonzero(np.diff(labels["segment"])) + 1
@@ -51,7 +48,8 @@ def task_markers(ax, labels, title, letter, updates=None, focus=()):
         ax.text((left + right) / 2, 0, f"{prior:.1f}", ha="center", va="center", fontsize=6)
     for edge in edges[1:-1]:
         ax.vlines(edge, 0.5, 3.35, color="0.7", linewidth=0.55, linestyle=":")
-    ax.scatter(trials, np.full(len(trials), 1), c=CONTRAST.to_rgba(shown["c_L"] - shown["c_R"]),
+    ranks = np.searchsorted(contrast_levels, shown["c_L"] - shown["c_R"])
+    ax.scatter(trials, np.full(len(trials), 1), c=contrast.to_rgba(ranks),
                s=11, linewidths=0, zorder=3)
     for row, key, markers in (
         (2, "choice", ((1, "$L$", "#174579"), (-1, "$R$", "#78151d"))),
@@ -84,12 +82,17 @@ def main():
     fig = plt.figure(figsize=(NATURE_DOUBLE_COL_IN, 7.2))
     grid = fig.add_gridspec(6, 2, left=0.17, right=0.98, top=0.926, bottom=0.07,
                            hspace=0.75, wspace=0.24)
-    legend = fig.add_axes((0.61, 0.958, 0.35, 0.012))
-    bar = fig.colorbar(CONTRAST, cax=legend, orientation="horizontal", ticks=[-1, -0.5, 0, 0.5, 1])
-    bar.set_ticklabels(["100 R", "50 R", "0", "50 L", "100 L"])
+    observed_contrast = labels["c_L"] + labels["c_R"]
+    magnitudes = np.unique(observed_contrast[observed_contrast > 0])
+    levels = np.r_[-magnitudes[::-1], 0, magnitudes]
+    colors = ListedColormap(CONTRAST_CMAP(np.linspace(0, 1, len(levels))))
+    contrast = ScalarMappable(norm=BoundaryNorm(np.arange(len(levels) + 1) - 0.5, len(levels)), cmap=colors)
+    legend = fig.add_axes((0.55, 0.958, 0.41, 0.012))
+    bar = fig.colorbar(contrast, cax=legend, orientation="horizontal", ticks=np.arange(len(levels)))
+    bar.set_ticklabels([f"{100 * abs(v):g}{'R' if v < 0 else 'L'}" if v else "0" for v in levels])
     bar.ax.tick_params(labelsize=6, length=2, pad=1)
     bar.outline.set_visible(False)
-    bar.ax.set_title("Stimulus contrast (%)", fontsize=7, pad=3)
+    bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
     tasks = [
         ("Observed trials", None, ()),
         ("Stimulus-side null", stimulus, ("stim_left",)),
@@ -97,7 +100,7 @@ def main():
         ("Feedback null", joint, ("reward",)),
     ]
     for i, (title, updates, focus) in enumerate(tasks):
-        task_markers(fig.add_subplot(grid[i, :]), labels, title, "abcd"[i], updates, focus)
+        task_markers(fig.add_subplot(grid[i, :]), labels, title, "abcd"[i], levels, contrast, updates, focus)
     actual = labels["wheel_y"]
     raw_scale = dict(vmin=0, vmax=max(actual.max(), chunk.max()), cmap="viridis")
     residual = [x - x.mean(axis=0, keepdims=True) for x in (actual, chunk)]
@@ -129,7 +132,7 @@ def main():
         f"The {n} retained trials in acquisition range {FIRST_TRIAL}--{LAST_TRIAL} "
         f"of mesoscope session {SESSION[:8]} span a block transition and include all four "
         "stimulus-side and choice combinations. Blank positions are excluded trials. "
-        "Dots encode contrast and side (gray at zero contrast). L and R indicate the choice, "
+        "Dot colors are spaced by signed contrast rank, with gray at zero contrast. L and R indicate the choice, "
         "and + and $-$ indicate reward and error.",
         "Shuffle stimulus side within each contiguous block, choice and zero-contrast status. "
         "Each trial keeps its contrast magnitude.",
