@@ -1,6 +1,7 @@
 """Evaluate shared null targets with the report's tuning and decoder statistics."""
 import argparse
 from pathlib import Path
+from time import sleep
 
 import numpy as np
 import pandas as pd
@@ -18,6 +19,18 @@ from sessions import load_session, session_files
 
 
 LABEL = {"stim": "stim_left", "choice": "choice", "feedback": "reward"}
+
+
+def publish_result(temporary, destination):
+    # Windows readers can hold a checkpoint or completed result open briefly.
+    for attempt in range(5):
+        try:
+            temporary.replace(destination)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            sleep(0.25 * 2 ** attempt)
 
 
 def null_summary(empirical, null, *, tail, movable=True):
@@ -219,7 +232,7 @@ def decoding(session, source, view, target, n_draws, batch, modality, pid, metho
                 if checkpoint is not None:
                     temporary = checkpoint.with_suffix(".tmp.npz")
                     np.savez(temporary, scores=estimates[:end], moved=moved)
-                    temporary.replace(checkpoint)
+                    publish_result(temporary, checkpoint)
     except WheelUnavailable:
         observed = decoder_score(session, target, pools, method)
         return pd.DataFrame(dict(location=keys, n_candidates=counts, statistic=observed,
@@ -273,8 +286,12 @@ def main():
                                      catalog_fingerprint=catalog.fingerprint)
                 tmp = path.with_suffix(".tmp")
                 frame.to_parquet(tmp, index=False)
-                tmp.replace(path)
-                checkpoint.unlink(missing_ok=True)
+                publish_result(tmp, path)
+                try:
+                    checkpoint.unlink(missing_ok=True)
+                except PermissionError:
+                    # The published result takes precedence over the leftover checkpoint.
+                    pass
                 print(sid, file.stem, target, len(frame), flush=True)
 
 

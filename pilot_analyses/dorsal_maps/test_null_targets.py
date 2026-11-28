@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
@@ -11,7 +12,7 @@ from common import _strata
 from decode_top10 import WheelRanking, select_for_target
 from decode_v2 import WHEEL, ridge
 from gpu_decode import decode_binary, decode_binary_targets
-from null_significance import LABEL, MannWhitney, WheelCorrelation, null_summary
+from null_significance import LABEL, MannWhitney, WheelCorrelation, null_summary, publish_result
 from null_targets import RECORD_FIELDS, NullCatalog, build_pool, fingerprint, groups, write_npz
 
 
@@ -65,6 +66,15 @@ class NullTargetTests(unittest.TestCase):
                 assert_array_equal(shuffled[:, indices[-1]], np.tile(empirical[indices[-1]], (3, 1)))
         assert_array_equal(stim["stim_left"][[2, 0]], self.source.read("stim", [17, 22])["stim_left"])
         assert_array_equal(pair["reward"], self.source.read("feedback", [22, 1, 17])["reward"])
+
+    def test_retry_transient_result_lock(self):
+        temporary = Mock()
+        temporary.replace.side_effect = [PermissionError, None]
+        destination = self.root / "result.npz"
+        with patch("null_significance.sleep") as wait:
+            publish_result(temporary, destination)
+        self.assertEqual(temporary.replace.call_count, 2)
+        wait.assert_called_once_with(0.25)
 
     def test_wheel_chunks(self):
         view = self.source.view(acquisition=self.labels["acquisition"][::2])
