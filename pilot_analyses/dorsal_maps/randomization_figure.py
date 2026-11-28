@@ -65,10 +65,9 @@ def task_markers(ax, labels, title, contrast_levels, contrast, updates=None, pai
             x = trials[shown[key] == value]
             ax.scatter(x, np.full(len(x), row), marker=marker, s=13, color=color, linewidths=0, zorder=3)
     nonzero = labels["c_L"] + labels["c_R"] > 0
-    for choice, color in CHOICE_COLORS.items():
-        changed = (shown["stim_left"] != labels["stim_left"]) & nonzero & (labels["choice"] == choice)
-        x = trials[changed]
-        ax.scatter(x, np.ones(len(x)), s=40, facecolors="none", edgecolors=color, linewidths=0.9, zorder=4)
+    changed = (shown["stim_left"] != labels["stim_left"]) & nonzero
+    x = trials[changed]
+    ax.scatter(x, np.ones(len(x)), s=40, facecolors="none", edgecolors="black", linewidths=0.9, zorder=4)
     for row, key in ((2, "choice"), (3, "reward")):
         x = trials[shown[key] != labels[key]]
         ax.scatter(x, np.full(len(x), row), s=35, facecolors="none", edgecolors="0.25",
@@ -113,15 +112,15 @@ def main():
     bar.ax.tick_params(labelsize=5.5, length=1.5, pad=1)
     bar.outline.set_visible(False)
     bar.ax.set_title("Ranked stimulus contrast (%)", fontsize=7, pad=3)
-    for col, title, letter, updates, swaps in (
-        (0, "Stimulus side", "a", stimulus, ()),
-        (1, "Choice and feedback", "b", joint, pairs),
+    for col, title, letter, subtitle, updates, swaps in (
+        (0, "Stimulus side", "a", "conditional permutations", stimulus, ()),
+        (1, "Choice and feedback", "b", "conditional pairwise swaps", joint, pairs),
     ):
         panel = grid[0, col].subgridspec(2, 1, hspace=0.42)
         observed = fig.add_subplot(panel[0])
         panel_heading(observed, letter, title)
         task_markers(observed, labels, "Observed trials", levels, contrast)
-        task_markers(fig.add_subplot(panel[1]), labels, "Random draw", levels, contrast, updates, swaps)
+        task_markers(fig.add_subplot(panel[1]), labels, subtitle, levels, contrast, updates, swaps)
     actual = labels["wheel_y"]
     raw_scale = dict(vmin=0, vmax=max(actual.max(), chunk.max()), cmap="viridis")
     residual = [x - x.mean(axis=0, keepdims=True) for x in (actual, chunk)]
@@ -156,8 +155,7 @@ def main():
         "stimulus-side and choice combinations. Trial numbers index the retained trials. "
         "Dot colors are spaced by signed contrast rank, with gray at zero contrast. L and R indicate the choice, "
         "and + and $-$ indicate reward and error. The draw shuffles stimulus side within each contiguous block, "
-        "choice and zero-contrast group. At nonzero contrast, red and blue rings mark side changes in the left- "
-        "and right-choice groups, respectively.",
+        "choice and zero-contrast group. Black circles mark side changes at nonzero contrast.",
         "The same observed trials and a joint choice and feedback null draw. Pairs consist of successive trials "
         "within each block, empirical stimulus side and zero-contrast group. Double-headed arrows mark the pairs "
         "selected to swap. Circles mark changed choice and feedback labels.",
