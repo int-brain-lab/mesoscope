@@ -10,7 +10,7 @@ from common import ALPHA, REPORT_OUT, _strata
 from decode_v2 import BINARY, apply_coverage
 from null_targets import N_DRAWS, ROOT, NullCatalog
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption
-from randomization_figure import CHOICE_COLORS
+from randomization_figure import CHOICE_COLORS, contrast_colorbar, ranked_contrast
 from sessions import load_session, session_files
 
 
@@ -60,8 +60,11 @@ def main():
     strata = [(prior, choice, *grouped[i]) for prior, i0 in ((0.2, 2), (0.8, 0))
               for i, choice in ((i0, 1), (i0 + 1, -1))]
     eligible = np.logical_or.reduce([left | right for _, _, left, right in strata])
+    levels, contrast = ranked_contrast({key: session[key][eligible] for key in ("c_L", "c_R")})
+    signed_contrast = session["c_R"] - session["c_L"]
     fig, axes = plt.subplots(1, 4, sharey=True, figsize=(NATURE_DOUBLE_COL_IN, 4.35))
     fig.subplots_adjust(left=0.12, right=0.98, top=0.79, bottom=0.30, wspace=0.23)
+    contrast_colorbar(fig, levels, contrast, (0.37, 0.953, 0.36, 0.013))
     low, high = activity[eligible].min(), activity[eligible].max()
     pad = 0.04 * (high - low)
     axes[0].set_ylim(low - pad, high + pad)
@@ -78,11 +81,13 @@ def main():
         minima.append(min(u_left, u_right))
         pair_counts.append(pairs)
         groups = (activity[left], activity[right])
-        for x, (side, values, u) in enumerate(zip((1, -1), groups, (u_left, u_right))):
+        for x, (side, mask, values, u) in enumerate(zip((1, -1), (left, right), groups, (u_left, u_right))):
             color = CHOICE_COLORS[side]
             q1, median, q3 = np.percentile(values, [25, 50, 75])
             ax.vlines(x, q1, q3, color=color, linewidth=0.8, alpha=0.65, zorder=2)
-            ax.scatter(x + trial_offsets(values, rng), values, s=5, color=color, alpha=0.42, linewidths=0, zorder=3)
+            dot_colors = contrast.to_rgba(np.searchsorted(levels, signed_contrast[mask]))
+            ax.scatter(x + trial_offsets(values, rng), values, s=5, color=dot_colors,
+                       alpha=0.65, linewidths=0, zorder=3)
             ax.hlines(median, x - 0.31, x + 0.31, color=color, linewidth=1.25, zorder=4)
             symbol = "L" if side == 1 else "R"
             ax.text(x, 1.065, symbol, transform=ax.get_xaxis_transform(), ha="center",
@@ -116,6 +121,7 @@ def main():
         "choice. Red and blue denote left- and right-stimulus trials. "
         "Vertical lines span the 25th to 75th percentiles, and horizontal ticks mark the medians. "
         "Each dot is the mean deconvolved activity on one trial in the 300\\,ms after stimulus onset. "
+        "Dot shades encode signed contrast rank as in the randomization schematic. "
         "Dots are spread horizontally for readability.",
         f"The ccU statistic and its empirical $p$-value from {N_DRAWS:,} conditional permutations.",
     ]
