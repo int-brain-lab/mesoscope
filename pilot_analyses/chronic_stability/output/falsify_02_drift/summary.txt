@@ -1,0 +1,26 @@
+=== FALSIFICATION CHECK #3 (STUDY #2): RELIABILITY, DIMENSIONALITY, AROUSAL & AITKEN NULL CONTROLS (201.2s) ===
+
+Part A — Cross-Context Retention (Task 20-val vs Zebra; n=124 pairs, 3 mice):
+  1. Unmatched (300-bin zebra)             (n=124): Task=0.695 (mean 0.687) vs Zebra=0.871 (mean 0.865) | p=8.96e-22
+  2. Dim-matched (20-bin zebra)            (n=124): Task=0.695 (mean 0.687) vs Zebra=0.805 (mean 0.786) | p=2.55e-14
+  3. Arousal-resid (300-bin zebra)         (n=124): Task=0.695 (mean 0.687) vs Zebra=0.872 (mean 0.864) | p=8.54e-22
+  4. Arousal-resid + 20-bin zebra          (n=124): Task=0.695 (mean 0.687) vs Zebra=0.797 (mean 0.780) | p=1.63e-13
+  5. Exact reliability-matched (300-bin)   (n=124): Task=0.601 (mean 0.581) vs Zebra=0.874 (mean 0.868) | p=4.33e-22
+  6. Exact reliability-matched (20-bin)    (n=124): Task=0.609 (mean 0.597) vs Zebra=0.807 (mean 0.790) | p=2.40e-21
+  7. Rel-matched + Arousal-resid (300b)    (n=124): Task=0.591 (mean 0.580) vs Zebra=0.875 (mean 0.868) | p=4.33e-22
+  8. High-reliability cells (>0.50, 300b)  (n=112): Task=0.789 (mean 0.767) vs Zebra=0.906 (mean 0.904) | p=3.47e-18
+  9. High-reliability cells (>0.50, 20b)   (n=120): Task=0.789 (mean 0.767) vs Zebra=0.873 (mean 0.857) | p=9.76e-13
+
+Part A — Within-Cell Drift Coupling (Zebra vs Task) & Disattenuation Bound:
+  300-bin all reliable        : mean r=+0.0225, med r=+0.0126 (n=124 pairs)
+  20-bin dim-matched          : mean r=+0.0102, med r=+0.0116 (n=124 pairs)
+  300-bin arousal-resid       : mean r=+0.0219, med r=+0.0158 (n=124 pairs)
+  High-reliability (>0.50)    : mean r=+0.0333, med r=+0.0331 (n=85 pairs)
+  Split-half reliability of single-cell retention: zebra=0.302, task=0.398 -> disattenuated r_true = +0.0649!
+
+Part B — Aitken Drift Geometry Controls (n=183 pairs, 6 mice):
+  Ratio < 1.0 = MORE orthogonal than null; > 1.0 = MORE aligned than null
+  stim      (n=183): Raw/iso=0.450 | Raw/perm=0.425 (p=2.56e-28) | Zscore/iso=0.446 | Zscore/perm=0.458 (p=6.38e-27)
+  choice    (n=183): Raw/iso=0.491 | Raw/perm=0.417 (p=3.58e-29) | Zscore/iso=0.414 | Zscore/perm=0.420 (p=4.19e-29)
+  feedback  (n=183): Raw/iso=1.299 | Raw/perm=1.157 (p=9.00e-01) | Zscore/iso=1.269 | Zscore/perm=1.312 (p=1.59e-02)
+  prior     (n= 56): Raw/iso=0.352 | Raw/perm=0.343 (p=1.10e-10) | Zscore/iso=0.371 | Zscore/perm=0.382 (p=8.13e-10)

@@ -1,0 +1,27 @@
+=== HEXAGONAL DORSAL CORTEX STABILITY (size=0.2 mm, diam=0.4 mm, min_n=15) ===
+Total pair-hex rows: 17,981 | Unique hex bins: 118 (>=2 mice: 65, >=3 mice: 35)
+Short (1-2d) bins: 115 (med=0.546, IQR 0.472-0.622)
+Long (>14d)  bins: 106 (med=0.403, IQR 0.331-0.469)
+Drift slope (/10d): 107 bins (med=-0.066, IQR -0.098 to -0.037)
+
+Variance decomposition on shared hexes (>=2 mice, n_mouse_hex=180):
+  Stability index:  adj R^2(mouse) = 0.041  |  adj R^2(hex) = -0.022
+  Within-day r_w :  adj R^2(mouse) = 0.279  |  adj R^2(hex) = 0.202
+
+Within-mouse spatial gradients (Spearman r across hexes per mouse):
+subject  n_hex  r_ap_stab  r_ml_stab  r_ap_rw  r_ml_rw  r_ap_slope  r_ml_slope
+  SP054     19     -0.141     -0.809   -0.025   -0.270      -0.349       0.065
+  SP058     54      0.229     -0.270    0.416    0.234      -0.202      -0.142
+  SP061     46     -0.393      0.161    0.685   -0.221       0.277      -0.222
+  SP066     30     -0.158      0.147    0.141    0.385         NaN         NaN
+  SP067     40     -0.092      0.116   -0.064   -0.006      -0.172      -0.082
+  SP072     44     -0.057     -0.222    0.311    0.438      -0.447      -0.212
+  mean r_ap_stab    = -0.102 ± 0.082 (t-test vs 0: p=0.268, n=6 mice)
+  mean r_ml_stab    = -0.146 ± 0.154 (t-test vs 0: p=0.385, n=6 mice)
+  mean r_ap_rw      = +0.244 ± 0.116 (t-test vs 0: p=0.090, n=6 mice)
+  mean r_ml_rw      = +0.093 ± 0.124 (t-test vs 0: p=0.488, n=6 mice)
+  mean r_ap_slope   = -0.179 ± 0.124 (t-test vs 0: p=0.224, n=5 mice)
+  mean r_ml_slope   = -0.118 ± 0.052 (t-test vs 0: p=0.087, n=5 mice)
+
+Mouse-centered hex map (all 118 hexes): AP r=-0.117 (p=0.209), ML r=-0.076 (p=0.412)
+Mouse-centered hex map (>=2 mice, 65 hexes): AP r=-0.010 (p=0.936), ML r=-0.104 (p=0.408)
