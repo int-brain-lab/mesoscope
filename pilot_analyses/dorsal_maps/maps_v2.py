@@ -10,12 +10,14 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import BoundaryNorm, LogNorm, Normalize
 from matplotlib.ticker import LogLocator
 
-from common import ALPHA, MIN_NEURONS, VARIABLES, bin_neurons
-from conditional_tuning import load_conditional_tuning
+from common import MIN_NEURONS, VARIABLES, bin_neurons
+from conditional_tuning import load_conditional_tuning, tuning_calls
 from controls2 import SUBJ, opacity
 from decode_probe import XYZ, probe_centroids, probe_output
 from decode_top10 import centroid_output, top10_output
-from decode_v2 import MIN_TRIALS, OUT_V2, REPORT_HEX_SIZE, TARGETS, excluded_sessions, out_name
+from decode_v2 import (MIN_TRIALS, OUT_V2, REPORT_HEX_MIN_NEURONS, REPORT_HEX_SIZE, TARGETS,
+                       eligible_meso_hex_scores, excluded_sessions, out_name)
+from decoder_map_significance import MAP_FDR, MAP_NULL_DRAWS, decoder_nulls, map_significance
 from make_bwm_depth import MAX_DEPTH_PCT, STREAMLINE_MODALITY, streamline_depth_percent, superficial_mask
 from maps import hexmap, map_grid, outline, style_map, windows_figure
 from plotstyle import NATURE_DOUBLE_COL_IN, panel_label, save_with_caption, style_axes
@@ -36,6 +38,12 @@ TOP10_CAPTION = (
 REGIONAL_SCALE_CAPTION = (
     "For each target, separate mesoscope and BWM limits are set at the 1st and 99th percentiles, "
     "rounded to two decimals. The BWM limits pool both depth rows. Values beyond the limits use the end colors."
+)
+MAP_SIGNIFICANCE_CAPTION = (
+    f"Gray marks locations without significant decoding at {100 * MAP_FDR:g}\\,\\% false discovery rate "
+    f"using {MAP_NULL_DRAWS} conditional null draws per observation. "
+    "Mesoscope hexagons combine at least two session $p$-values with Fisher's method. "
+    "BWM probes use their own $p$-value. Benjamini--Hochberg correction is applied within each row and target."
 )
 
 
@@ -74,7 +82,8 @@ def load_matched_decoding():
 def load_matched_modality(modality):
     top = pd.read_parquet(top10_output(modality))
     if modality == "meso":
-        scores = pd.read_parquet(out_name(modality, REPORT_HEX_SIZE))
+        scores = eligible_meso_hex_scores(pd.read_parquet(out_name(modality, REPORT_HEX_SIZE)))
+        top = eligible_meso_hex_scores(top)
         scores = scores.loc[~scores.session.isin(excluded_sessions())]
     else:
         scores = pd.read_parquet(probe_output(modality))
@@ -97,19 +106,27 @@ def geometry():
             "BWM dots mark centroids of the neurons used in each panel. Hemispheres are folded onto the right.")
 
 
-def map_panels(scores, value):
+def map_panels(scores, value, significance=None):
     per = {}
     for m, df in scores.items():
         panels = []
         for t in TARGETS:
             marks = df.loc[df.target.eq(t) & np.isfinite(df[value])]
+            if significance is not None:
+                calls = significance[m].loc[significance[m].target.eq(t)]
             if m == "meso":
                 g = marks.assign(mouse=marks.session.map(SUBJ)).groupby("hex").agg(
                     v=(value, "mean"), n=("mouse", "nunique"))
-                panels.append((g.index, g.v.to_numpy(), opacity(g.n)))
+                panel = (g.index, g.v.to_numpy(), opacity(g.n))
+                if significance is not None:
+                    panel += (calls.set_index("hex").significant.reindex(g.index, fill_value=False).to_numpy(),)
             else:
                 marks = marks.sort_values(value)
-                panels.append(dict(x=marks.x.abs(), y=marks.y, v=marks[value], alpha=0.8))
+                panel = dict(x=marks.x.abs(), y=marks.y, v=marks[value], alpha=0.8)
+                if significance is not None:
+                    panel["significant"] = calls.set_index("pid").significant.reindex(
+                        marks.pid, fill_value=False).to_numpy()
+            panels.append(panel)
         per[m] = panels
     return per
 
@@ -158,13 +175,12 @@ def tuning_observations(cohorts):
         key = ["session", "hex" if m == "meso" else "pid"]
         frames = []
         for t in TARGETS:
-            p = df[f"p_{t}"]
-            valid, sig = p.notna(), p.lt(ALPHA)
-            g = df.loc[valid, key].assign(significant=sig.loc[valid]).groupby(key).significant.agg(
+            calls = tuning_calls(df, t).dropna().astype(bool)
+            g = df.loc[calls.index, key].assign(significant=calls).groupby(key).significant.agg(
                 n_valid="count", n_significant="sum").reset_index()
             g = g.loc[g.n_valid.ge(MIN_NEURONS)]
             if m != "meso":
-                g = g.join(probe_centroids(df.loc[valid]), on="pid")
+                g = g.join(probe_centroids(df.loc[calls.index]), on="pid")
             frames.append(g.assign(target=t, fraction=g.n_significant / g.n_valid))
         out = pd.concat(frames, ignore_index=True)
         if (out.n_significant.gt(out.n_valid) | out.n_valid.lt(MIN_NEURONS)).any():
@@ -307,26 +323,36 @@ def headline_table(summary):
     (OUT_V2 / "headline.tex").write_text("\n".join(lines) + "\n")
 
 
-def main(cmap=REPORT_CMAP, *, regional_contrast=False, decoding_only=False):
+def main(cmap=REPORT_CMAP, *, regional_contrast=False, decoding_only=False, decoder_map_method=None):
     full, top = load_matched_decoding()
     titles = [TITLE[t] for t in TARGETS]
     captions = [t.replace("\n", " ") + "." for t in titles]
     units = ["ROC-AUC"] * 3 + ["$R^2$"] * 2
-    decoding_maps = {}
+    located_scores = {}
     for table, score in ((full, "all"), (top, "top10")):
-        located = {m: frame if m == "meso" else locate_decoding(frame, m, top=score == "top10")
-                   for m, frame in table.items()}
-        decoding_maps[score] = map_panels(located, score)
-    scales = regional_scales(*decoding_maps.values()) if regional_contrast else None
+        located_scores[score] = {m: frame if m == "meso" else locate_decoding(frame, m, top=score == "top10")
+                                 for m, frame in table.items()}
+    scales = (regional_scales(*(map_panels(table, score) for score, table in located_scores.items()))
+              if regional_contrast else None)
     for number, score, label in ((1, "all", "All eligible neurons"),
                                  (2, "top10", TOP10_CAPTION.removesuffix("."))):
+        if decoder_map_method is not None and score != decoder_map_method:
+            continue
+        table = located_scores[score]
+        significance = {modality: map_significance(decoder_nulls(frame, modality, score), modality)
+                        for modality, frame in table.items()}
+        if not regional_contrast:
+            pd.concat([frame.assign(modality=modality) for modality, frame in significance.items()],
+                      ignore_index=True).to_csv(OUT_V2 / f"decoding_map_significance_{score}.csv", index=False)
         scale = "" if regional_contrast else " Color scales start at chance and are shared across rows for each target."
-        plot_maps(decoding_maps[score], titles, units, CHANCE, f"v2_decoding_{score}", captions,
+        plot_maps(map_panels(table, score, significance), titles, units, CHANCE, f"v2_decoding_{score}", captions,
                   f"{label}. {geometry()} Both decoding maps use identical observations per target, "
-                  f"with at least {MIN_NEURONS} valid neurons and {MIN_TRIALS} trials.{scale}", cmap,
+                  f"with at least {REPORT_HEX_MIN_NEURONS} valid neurons per mesoscope session--hexagon "
+                  f"or {MIN_NEURONS} per BWM probe, and {MIN_TRIALS} trials.{scale} "
+                  f"{MAP_SIGNIFICANCE_CAPTION}", cmap,
                   figure_number=number if regional_contrast else None, scales=scales)
     if decoding_only:
-        if not regional_contrast:
+        if not regional_contrast and decoder_map_method is None:
             summary_figure(full, top)
         return
     tuning_figure(cmap, regional_contrast=regional_contrast)
@@ -349,8 +375,9 @@ def tuning_figure(cmap=REPORT_CMAP, *, regional_contrast=False):
     plot_maps(tuning_maps, titles, ["fraction significant"] * 5, dict.fromkeys(TARGETS, 0),
               "v2_tuning", captions,
               f"{geometry()} Each observation needs at least {MIN_NEURONS} valid tests. Mesoscope fractions "
-              "are averaged equally across sessions. Significant units have $p<0.05$ against 3,000 target-specific "
-              "null draws. Task targets use conditional permutations or pair swaps. Wheel targets use speed "
+              "are averaged equally across sessions. Binary targets require pooled-direction ccU $p<0.05$ "
+              "and unstratified Mann--Whitney $U$ $p<0.001$ against the same 3,000 conditional draws. "
+              "Wheel targets require correlation $p<0.05$ using speed "
               "from other sessions. Trial-specific tuning subtracts the mean time course of each signal.", cmap,
               figure_number=3 if regional_contrast else None,
               scales=regional_scales(tuning_maps) if regional_contrast else None)
@@ -364,7 +391,10 @@ if __name__ == "__main__":
     mode.add_argument("--decoding-only", action="store_true", help="Rebuild only the decoding maps and their summary.")
     mode.add_argument("--tuning-only", action="store_true", help="Rebuild only the single-unit tuning maps.")
     parser.add_argument("--regional-contrast", action="store_true", help="Save standalone maps with local color scales.")
+    parser.add_argument("--decoder-map-method", choices=("all", "top10"), help="Build only this decoder's maps.")
     args = parser.parse_args()
+    if args.decoder_map_method and not args.decoding_only:
+        parser.error("--decoder-map-method requires --decoding-only")
     if args.coverage_only:
         if args.regional_contrast:
             parser.error("--regional-contrast applies to the main maps")
@@ -372,4 +402,5 @@ if __name__ == "__main__":
     elif args.tuning_only:
         tuning_figure(args.cmap, regional_contrast=args.regional_contrast)
     else:
-        main(args.cmap, regional_contrast=args.regional_contrast, decoding_only=args.decoding_only)
+        main(args.cmap, regional_contrast=args.regional_contrast, decoding_only=args.decoding_only,
+             decoder_map_method=args.decoder_map_method)

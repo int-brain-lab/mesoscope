@@ -7,8 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from common import MIN_NEURONS, bin_neurons, feature_dir
-from decode_v2 import BINARY, OUT_V2, REPORT_HEX_SIZE, TARGETS, WHEEL, ridge, valid_pools
+from common import bin_neurons, feature_dir
+from decode_v2 import BINARY, OUT_V2, REPORT_HEX_MIN_NEURONS, REPORT_HEX_SIZE, TARGETS, WHEEL, ridge, valid_pools
 from gpu_decode import decode_binary
 from maps import map_grid
 from maps_v2 import CHANCE, REPORT_CMAP, TITLE, SUBJ, load_matched_modality, opacity, score_norm
@@ -118,7 +118,7 @@ def refit_full_decoders(session, keys):
         locations = keys.loc[keys.target.eq(target), "hex"].tolist()
         binary = target in BINARY
         pools = valid_pools(vetted, [np.flatnonzero(hexes == loc) for loc in locations], target)
-        kept = [(loc, pool) for loc, pool in zip(locations, pools) if len(pool) >= MIN_NEURONS]
+        kept = [(loc, pool) for loc, pool in zip(locations, pools) if len(pool) >= REPORT_HEX_MIN_NEURONS]
         if not kept:
             continue
         locations, pools = zip(*kept)
@@ -164,13 +164,15 @@ def aggregate_panels(scores, full):
     return panels
 
 
-def render(scores, sessions, basis_scope, *, preview=False):
+def render(scores, sessions, basis_scope, eligible, *, preview=False):
     shared = scores.groupby(KEYS).k.nunique().eq(len(COUNTS))
     keep = pd.MultiIndex.from_frame(scores[KEYS]).isin(shared[shared].index)
     scores = scores.loc[keep].copy()
     if basis_scope == "session":
-        reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt")
-        full_reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_all_neurons.pqt")
+        reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt").merge(
+            eligible[KEYS], on=KEYS, validate="many_to_one")
+        full_reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_all_neurons.pqt").merge(
+            eligible[KEYS], on=KEYS, validate="one_to_one")
         cols = KEYS + ["k", "trials"]
         scores = scores.merge(reference[cols], on=cols, validate="one_to_one")
         if not preview and len(scores) != len(reference):
@@ -203,7 +205,8 @@ def render(scores, sessions, basis_scope, *, preview=False):
         f"Mesoscope decoding with 5, 20 or 50 principal components or all neurons in 0.5\\,mm hexagons. {scope} "
         "PCA used all vetted trial epochs, including neural activity from the decoder test trials. "
         "Decoder fits and regularization used training trials only. All four rows use the same vetted trials "
-        "and session--hexagon pairs per target, requiring support for 50 components. Colors start at chance and share limits per "
+        f"and session--hexagon pairs per target, with at least {REPORT_HEX_MIN_NEURONS} valid neurons "
+        "and support for 50 components. Colors start at chance and share limits per "
         "target. Opacity reaches full at four animals. Hemispheres were folded onto the right. "
         f"The maps show {scores.session.nunique()} mesoscope sessions with valid scores "
         f"from {sessions} processed sessions."
@@ -229,11 +232,11 @@ def main():
     args = parser.parse_args()
     full, _ = load_matched_modality("meso")
     sessions = sorted(full.session.unique())
+    eligible = full[KEYS].drop_duplicates()
     if args.basis == "session":
-        eligible = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt", columns=KEYS).drop_duplicates()
-    else:
-        eligible = full.loc[full.n_neurons.ge(LIMIT)]
-    eligible = dict(tuple(eligible.groupby("session")))
+        reference = pd.read_parquet(OUTPUT / f"{LOCAL_STEM}_scores.pqt", columns=KEYS).drop_duplicates()
+        eligible = eligible.merge(reference, on=KEYS, validate="one_to_one")
+    by_session = dict(tuple(eligible.groupby("session")))
     checkpoints = OUTPUT / f"checkpoints_{args.basis}"
     checkpoints.mkdir(parents=True, exist_ok=True)
     while True:
@@ -246,7 +249,7 @@ def main():
             if not cache.exists() or args.preview:
                 pending.append(session)
                 continue
-            rows = score_session(session, eligible[session], cache, args.basis) if session in eligible else []
+            rows = score_session(session, by_session[session], cache, args.basis) if session in by_session else []
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(rows))
             tmp.replace(path)
@@ -260,7 +263,9 @@ def main():
         raise FileNotFoundError(f"{len(pending)} mesoscope sessions still need time-course extraction.")
     rows = [row for path in sorted(checkpoints.glob("*.json")) if path.stem in sessions
             for row in json.loads(path.read_text())]
-    render(pd.DataFrame(rows), len(sessions) - len(pending), args.basis, preview=args.preview)
+    scores = pd.DataFrame(rows, columns=[*KEYS, "k", "score", "trials"])
+    scores = scores.merge(eligible, on=KEYS, validate="many_to_one")
+    render(scores, len(sessions) - len(pending), args.basis, eligible, preview=args.preview)
 
 
 if __name__ == "__main__":

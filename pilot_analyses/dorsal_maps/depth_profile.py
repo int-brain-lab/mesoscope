@@ -15,8 +15,8 @@ from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
-from common import ALPHA, OUT, VARIABLES, bin_neurons, top_regions
-from conditional_tuning import load_conditional_tuning
+from common import OUT, VARIABLES, bin_neurons, top_regions
+from conditional_tuning import load_conditional_tuning, tuning_calls
 from decode_bwm_depth import (
     LAYERS, MOTOR, MOTOR_AP_LIMIT_MM, MOTOR_LAYERS, N_DRAWS, N_UNITS, REGION_OPTIONS, REGIONS,
     layer_units, score_path, unit_layers,
@@ -50,8 +50,7 @@ def tuning_flags(modality, units, areas):
     ).eq(tun.layer).all():
         raise ValueError(f"Tuning cache does not match the {modality} unit layers.")
     for v in PANEL_TARGETS:
-        p = tun[f"p_{v}"]
-        tun[v] = np.where(p.notna(), p.lt(ALPHA), np.nan)
+        tun[v] = tuning_calls(tun, v).astype(float)
     return tun
 
 
@@ -310,8 +309,9 @@ def main(areas=REGIONS):
     n_matched = matched.index.get_level_values("session").nunique()
     matched_subject = "the BWM session" if n_matched == 1 else f"each of the {n_matched} BWM sessions"
     caps = [
-        f"Fraction of BWM units tuned to stimulus side ($p<{ALPHA}$ against 3,000 target-specific null draws). "
-        "This criterion applies to all four tuning panels. Bands show 95\\,\\% Wilson intervals.",
+        "Fraction of BWM units tuned to stimulus side. Binary targets require pooled-direction ccU $p<0.05$ "
+        "and unstratified Mann--Whitney $U$ $p<0.001$ against the same 3,000 conditional draws. "
+        "Bands show 95\\,\\% Wilson intervals.",
         "Choice.", "Feedback.",
         "Significant raw wheel-speed correlation against speed chunks from other sessions.",
         f"Mean held-out stimulus-side ROC-AUC after {N_DRAWS} random draws of {N_UNITS} units per eligible "

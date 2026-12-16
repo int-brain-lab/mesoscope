@@ -32,7 +32,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE))
 from common import (FEATURE_ROOT, interp_window_means, isocortex_mask,  # noqa: E402
-                    task_intervals, trial_labels, trial_mask, wheel_speed)
+                    task_intervals, trial_labels, trial_mask, wheel_speed, window_queries)
 from meso_loader import _REGION_KEYS, _SIGNAL_DATASETS  # noqa: E402
 
 OUTDIR = FEATURE_ROOT / "meso"
@@ -72,12 +72,8 @@ def frame_times_for(one, eid, fov, n_timepoints):
     return t.astype(np.float64)
 
 
-def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None, *, timing=False):
-    """Features for the isocortex neurons of one FOV, in ROI chunks.
-    transform: optional function applied to the whole (T, n_rois) signal of the
-    FOV before feature extraction (e.g. a compression round trip).
-    Returns (X (n, *iv.shape[:-1]) float32, xyz (n, 3) um, region ids (n,), signal name).
-    With timing=True, also returns the frame times and retained ROI plane offsets."""
+def fov_source(one, eid, fov, names, regions, xyz_key):
+    """Open the trace matrix and metadata for the report's cortical ROIs."""
     load = lambda d: one.load_dataset(eid, d, collection=fov)  # noqa: E731
     region_key = next((f"mpciROIs.{k}.npy" for k in _REGION_KEYS if f"mpciROIs.{k}.npy" in names), None)
     if region_key is None or xyz_key not in names:
@@ -87,8 +83,6 @@ def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None, *, 
         raise SkipFOV("no signal dataset")
     path = one.load_dataset(eid, sig_name, collection=fov, download_only=True)
     sig = np.load(path, mmap_mode="r")  # (T, n_rois)
-    if transform is not None:
-        sig = transform(np.asarray(sig, dtype=np.float32))
 
     region_ids = load(region_key)
     is_neuron = load("mpciROIs.mpciROITypes.npy").astype(bool)
@@ -103,14 +97,35 @@ def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None, *, 
 
     keep = np.flatnonzero(is_neuron & isocortex_mask(region_ids, regions)
                           & np.all(np.isfinite(xyz), 1))
+    return sig, sig_name, frame_times, offsets, xyz, region_ids, keep
+
+
+def fov_features(one, eid, fov, names, regions, iv, xyz_key, transform=None, *, timing=False,
+                 sparse_frames=False):
+    """Features for the isocortex neurons of one FOV, in ROI chunks.
+    With timing=True, also return frame times and retained ROI plane offsets.
+    sparse_frames reads only frames that bracket queried times."""
+    sig, sig_name, frame_times, offsets, xyz, region_ids, keep = fov_source(
+        one, eid, fov, names, regions, xyz_key
+    )
+    if transform is not None:
+        sig = transform(np.asarray(sig, dtype=np.float32))
+    original_times = frame_times
+    if sparse_frames and len(keep):
+        queries = window_queries(iv)
+        upper = np.concatenate([np.clip(np.searchsorted(frame_times, queries - offset), 1, len(frame_times) - 1)
+                                for offset in np.unique(offsets[keep])])
+        frames = np.union1d(upper, upper - 1)
+        frame_times = frame_times[frames]
     X = np.empty((keep.size, iv.shape[0], iv.shape[1]), np.float32)
     for i0 in range(0, keep.size, ROI_CHUNK):
         idx = keep[i0:i0 + ROI_CHUNK]
-        chunk = np.ascontiguousarray(sig[:, idx].T, dtype=np.float32)
+        samples = sig[np.ix_(frames, idx)] if sparse_frames else sig[:, idx]
+        chunk = np.ascontiguousarray(samples.T, dtype=np.float32)
         X[i0:i0 + ROI_CHUNK] = interp_window_means(chunk, frame_times, offsets[idx], iv)
     del sig
     result = (X, xyz[keep], region_ids[keep], sig_name)
-    return (*result, (frame_times, np.unique(offsets[keep]))) if timing else result
+    return (*result, (original_times, np.unique(offsets[keep]))) if timing else result
 
 
 def extract(eid):

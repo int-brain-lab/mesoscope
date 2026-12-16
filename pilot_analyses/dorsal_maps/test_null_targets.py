@@ -5,14 +5,18 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pandas as pd
 from numpy.testing import assert_allclose, assert_array_equal
-from scipy.stats import mannwhitneyu
+from scipy.stats import combine_pvalues, mannwhitneyu
 
 from common import _strata
+from conditional_tuning import tuning_calls
 from decode_top10 import WheelRanking, select_for_target
 from decode_v2 import WHEEL, ridge
+from decoder_map_significance import map_significance
 from gpu_decode import decode_binary, decode_binary_targets
-from null_significance import LABEL, MannWhitney, WheelCorrelation, null_summary, publish_result
+from null_significance import (LABEL, MannWhitney, WheelCorrelation, null_summary, pooled_masks,
+                               publish_result, unstratified_u)
 from null_targets import RECORD_FIELDS, NullCatalog, build_pool, fingerprint, groups, write_npz
 
 
@@ -106,11 +110,78 @@ class NullTargetTests(unittest.TestCase):
                 if a.any() and b.any():
                     n = a.sum() * b.sum()
                     u = mannwhitneyu(rates[a, 0], rates[b, 0]).statistic
-                    expected += min(u, n - u)
+                    expected += u
                     pairs += n
-            assert_allclose(stat.score(draws[field][:1])[0, 0], expected / pairs)
+            assert_allclose(stat.pooled_u(draws[field][:1])[0, 0], expected)
+            assert_allclose(stat.score(draws[field][:1])[0, 0], min(expected, pairs - expected) / pairs)
             p = null_summary(stat.score(labels[field])[0], stat.score(draws[field]), tail="lower")["p"]
             self.assertLess(np.mean(p < 0.05), 0.10)
+
+    def test_pooled_direction_cancels_opposing_strata(self):
+        first = np.tile([1, 1, 0, 0], 4)
+        labels = dict(block=np.repeat([0.8, 0.2], 8), choice=np.tile(np.repeat([1, -1], 4), 2),
+                      c_L=first, c_R=1 - first, reward=np.ones(len(first)))
+        rates = np.column_stack([first, np.r_[first[:8], 1 - first[8:]], np.ones(len(first))])
+        stat = MannWhitney(rates, labels, "stim")
+        assert_array_equal(stat.score(first)[0], [0, 0.5, 0.5])
+        assert_array_equal(stat.score(first), stat.score(1 - first))
+        assert_array_equal(2 * stat.pooled_u(first) - stat.den, -(2 * stat.pooled_u(1 - first) - stat.den))
+        draws = np.stack([first, np.roll(first, 1), 1 - first])
+        p = null_summary(stat.score(first)[0], stat.score(draws), tail="lower")["p"]
+        swapped = null_summary(stat.score(1 - first)[0], stat.score(1 - draws), tail="lower")["p"]
+        assert_array_equal(p, swapped)
+
+        unbalanced = first.copy()
+        unbalanced[3] = 1
+        unbalanced[4:8] = 1
+        stat = MannWhitney(rates, labels | {"c_L": unbalanced, "c_R": 1 - unbalanced}, "stim")
+        self.assertEqual(stat.den, 11)
+        assert_allclose(stat.score(unbalanced)[0, 1], 2.5 / 11)
+
+    def test_unstratified_u_with_conditional_draws(self):
+        session = dict(self.labels)
+        n = len(session["choice"])
+        session["X_task"] = np.random.default_rng(5).integers(0, 7, size=(2, n, 3))
+        for i, (target, field) in enumerate(LABEL.items()):
+            a, b = pooled_masks(session, target)
+            use = a | b
+            masks = np.vstack([a[use], self.source.read(target, range(20))[field][:, use] == 1])
+            scores = []
+            pairs = a.sum() * b.sum()
+            for mask in masks:
+                x = session["X_task"][:, use, i]
+                u = mannwhitneyu(x[:, mask], x[:, ~mask], axis=1).statistic
+                scores.append(np.minimum(u, pairs - u) / pairs)
+            got = unstratified_u(session, self.source, target, [0, 1], 20)
+            assert_array_equal(got.statistic, scores[0])
+            expected = (1 + (np.asarray(scores[1:]) <= scores[0]).sum(axis=0)) / 21
+            assert_array_equal(got.p, expected)
+
+    def test_tuning_calls_require_both_binary_thresholds(self):
+        frame = pd.DataFrame({"p_stim": [0.02, 0.05, 0.02, np.nan, 0.02],
+                              "p_u_stim": [0.0009, 0.0009, 0.001, 0.0009, np.nan],
+                              "p_wheel": [0.02, 0.05, 0.02, np.nan, 0.02]})
+        assert_allclose(tuning_calls(frame, "stim").astype(float), [1, 0, 0, np.nan, np.nan])
+        assert_allclose(tuning_calls(frame, "wheel").astype(float), [1, 0, 1, np.nan, 1])
+
+    def test_decoder_map_significance_combines_sessions_then_corrects_targets(self):
+        bins = pd.DataFrame({
+            "target": ["stim"] * 5 + ["choice"] * 2,
+            "hex": [1, 1, 2, 2, 3, 1, 1],
+            "p": [0.01, 0.01, 0.3, 0.6, 0.01, 0.1, 0.1],
+        })
+        result = map_significance(bins, "meso").set_index(["target", "hex"])
+        expected = combine_pvalues([0.01, 0.01], method="fisher").pvalue
+        assert_allclose(result.loc[("stim", 1), "combined_p"], expected)
+        assert_allclose(result.loc[("stim", 1), "adjusted_p"], 2 * expected)
+        self.assertTrue(result.loc[("stim", 1), "significant"])
+        self.assertTrue(np.isnan(result.loc[("stim", 3), "adjusted_p"]))
+        self.assertFalse(result.loc[("choice", 1), "significant"])
+        probes = pd.DataFrame({"target": ["stim", "stim", "choice"], "pid": ["a", "b", "a"],
+                               "p": [0.001, 0.5, 0.02]})
+        result = map_significance(probes, "bwm").set_index(["target", "pid"])
+        assert_allclose(result.loc[("stim", "a"), "adjusted_p"], 0.002)
+        assert_allclose(result.loc[("choice", "a"), "adjusted_p"], 0.02)
 
     def test_wheel_statistic_and_ties(self):
         rng = np.random.default_rng(1)

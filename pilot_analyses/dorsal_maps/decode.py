@@ -27,6 +27,7 @@ import pandas as pd
 import torch
 
 from common import HEX_SIZE, MIN_NEURONS, OUT, bin_neurons
+from decode_v2 import REPORT_HEX_MIN_NEURONS, REPORT_HEX_SIZE
 from gpu_decode import DEVICE, decode_binary, decode_wheel
 from sessions import load_session, session_files
 
@@ -46,15 +47,17 @@ def decode_sets(s, sets):
                                   sets, s["wheel_y"])}
 
 
-def run_session(sid, s, hex_size=HEX_SIZE, n10_only=False):
+def run_session(sid, s, hex_size=HEX_SIZE, n10_only=False, *, min_neurons=None):
     if len(s["choice"]) < MIN_TRIALS:
         return pd.DataFrame()
+    if min_neurons is None:
+        min_neurons = REPORT_HEX_MIN_NEURONS if hex_size == REPORT_HEX_SIZE else MIN_NEURONS
     keys = bin_neurons(s["xyz"], size=hex_size)
     rng = np.random.default_rng(zlib.crc32(sid.encode()))
     bins, sets = [], []  # per bin: the full set (unless n10_only), then N_DRAWS random subsets
     for k in np.unique(keys):
         idx = np.flatnonzero(keys == k)
-        if idx.size < MIN_NEURONS:
+        if idx.size < min_neurons:
             continue
         bins.append((int(k), idx.size))
         sets += ([] if n10_only else [idx]) + [rng.choice(idx, MIN_NEURONS, replace=False)
@@ -83,11 +86,12 @@ def run(modality, features="", hex_size=HEX_SIZE, n10_only=False):
     frame-sampled BWM control)."""
     warnings.filterwarnings("ignore")
     groups = list(session_files(modality).items())
+    minimum = REPORT_HEX_MIN_NEURONS if modality == "meso" and hex_size == REPORT_HEX_SIZE else MIN_NEURONS
     res = []
     with ThreadPoolExecutor(2) as pool:  # load ahead while the GPU decodes
         loaded = pool.map(lambda g: load_session(g[1], features), groups)
         for i, ((sid, _), s) in enumerate(zip(groups, loaded)):
-            df = run_session(sid, s, hex_size, n10_only)
+            df = run_session(sid, s, hex_size, n10_only, min_neurons=minimum)
             res.append(df)
             print(modality, features, i + 1, len(groups), sid, len(df), flush=True)
     out = pd.concat(res, ignore_index=True)

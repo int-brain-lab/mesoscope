@@ -144,7 +144,9 @@ shared-basis supplement with the same observations, color limits, and
 all-neuron reference. Include it with
 `python build_report_v7.py --figure pca_meso_shared_basis`.
 Rows show mesoscope, full BWM, and BWM within 50% relative pial depth.
-Spatial observations require 10 valid neurons per target and 50 eligible trials.
+Mesoscope decoding on the standard 0.5 mm hex grid requires 100 valid neurons
+per target and session–hexagon, including before best-ten selection. BWM probe
+decoding requires 10 valid neurons per target. Both require 50 eligible trials.
 Use `python maps_v2.py --cmap NAME` to change the shared map palette
 (default `plasma`).
 
@@ -217,12 +219,70 @@ memory use while scoring a batch.
 These outputs are separate from the existing report tables. The wheel
 significance test uses absolute correlation for tuning and held-out R² for decoding.
 
-Figures 3, 5, 6 and 8 read the 3,000-draw single-unit outputs. Generate tuning
-for `meso`, `bwm` and `bwm_pial50pct` before rebuilding those figures. To
-refresh the report panels from existing results, run `maps_v2.py --tuning-only`,
-`depth_profile.py` for each region, and `../wheel_decoding2/fig_population.py`.
-Run `randomization_figure.py` and `mannwhitney_figure.py` for the supplementary
-illustrations of the randomization and single-neuron statistic.
+Figures 1 and 2 use the 100-draw decoder summaries. The maps show mean
+observed scores for mesoscope hexagons and observed scores for BWM probes.
+Mesoscope hexagons require two valid session tests and combine them with
+Fisher's method. Benjamini--Hochberg correction at 1% FDR is applied
+within each target, modality row and decoder size. Gray marks locations
+without a significant result. The maps require the matching decoder null
+files and save combined and adjusted p-values alongside the analysis
+outputs.
+
+Figures 3, 5, 6 and S12 use pooled-direction ccU for binary single-unit
+tuning. Each class's U is summed across strata before taking the minimum.
+The tuning fractions in Figures 3, 5 and 6 require ccU `p < 0.05` and
+unstratified U `p < 0.001` against the same conditional null draws.
+The binary results are saved under `unit/pooled_direction_v1/<target>` and
+include the signed effect. Positive values indicate higher ranks for left
+stimulus, left choice, or rewarded feedback. For each of `meso`, `bwm` and
+`bwm_pial50pct`, run `null_significance.py tuning MODALITY --target stim --target choice --target feedback`
+to refresh ccU and `null_significance.py tuning MODALITY --unstratified`
+to score regular U under `unit/unstratified_u_v1/<target>`. Then run
+`maps_v2.py --tuning-only`, `depth_profile.py` for each region, and
+`mannwhitney_figure.py`. Figure 8 uses the existing wheel tuning.
+`randomization_figure.py` renders the supplementary randomization schematic.
+
+## Overall responsiveness
+
+Run `python responsiveness.py all --subjects Y:/Subjects` for per-neuron
+responsiveness in the matched mesoscope and full-depth BWM cohorts. The
+analysis compares the 300 ms pre-stimulus baseline with 300 ms windows
+after stimulus onset, before and after first movement, and after reward
+delivery. For the reward comparison, both samples use rewarded trials.
+It tests spike rates for BWM and deconvolved activity for mesoscope using
+two-sided, tie-corrected Wilcoxon rank-sum tests. The `responsive` flag is
+true if any comparison has `p < 0.01`. The analysis saves the flag and
+four p-values in `output/v7_matched/responsiveness/neurons_all.pqt` and
+counts in `summary_all.csv`. Join to other unit tables on modality, session
+and unit, using the probe ID as an additional check.
+
+## Regional population PETHs
+
+Run `python regional_peth.py meso --subjects Y:/Subjects` and
+`python regional_peth.py bwm` to extract the three event-aligned PETHs.
+The commands checkpoint individual sessions and probes under
+`output/v7_matched/regional_peth/`. Then run `python regional_peth.py plot`
+to export the regional mean and support table and the PDF and PNG panels
+for the v7 supplement. The table reports contributing neurons, sessions,
+and neuron–trial pairs for every region and event.
+
+## Odd/even balanced PETHs
+
+Run `python odd_even_balanced_peth.py <session-uuid> --subjects Y:/Subjects`
+for a matched mesoscope session. Each neuron’s deconvolved activity is
+clipped to zero through its full-trace 95th percentile and divided by that
+percentile. Odd and even refer to the original one-based acquisition trial
+numbers among report-retained trials with recording coverage. Each stratum
+must contain both classes in both splits. Stimulus strata additionally
+match absolute nonzero contrast, as in the tuning gallery.
+
+Each region with at least 300 usable responsive neurons contributes a
+seeded random sample of 300, shared across targets. The signed peak of
+the odd-trial difference in the target’s analysis window determines the order.
+The windows are 0–300 ms for stimulus and feedback and −300–0 ms for choice.
+The heatmaps show the even-trial difference. The standalone PDF and PNGs go under
+`report_v7/figures/odd_even_balanced_peth/`. Supporting arrays, strata
+counts and plot order are saved under `output/v7_matched/odd_even_balanced_peth/`.
 
 ## Choices and caveats
 

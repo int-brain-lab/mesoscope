@@ -52,7 +52,7 @@ def hexmap(ax, keys, values, norm, cmap=CMAP, size=HEX_SIZE, alpha=None):
     hv = HEX_VERTS * size / HEX_SIZE
     verts = np.stack([np.c_[x + hv[:, 0], y + hv[:, 1]] for x, y in zip(cx, cy)]) \
         if len(cx) else np.zeros((0, 6, 2))
-    pc = PolyCollection(verts, array=np.asarray(values, float), cmap=cmap, norm=norm,
+    pc = PolyCollection(verts, array=np.ma.asarray(values, dtype=float), cmap=cmap, norm=norm,
                         edgecolors="none", zorder=2)
     if alpha is not None:
         pc.set_alpha(np.asarray(alpha, float))
@@ -78,14 +78,14 @@ def style_map(ax, row, col, nrows, xlim=XLIM):
         ax.set_yticklabels([])
 
 
-def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, intro, xlim=XLIM,
-             rows=MODS, row_names=ROW_NAME, size=HEX_SIZE, out_dir=None, cmap=CMAP,
-             cbar_ticks=None, cbar_format=None, first_row_norms=None, figure_number=None):
-    """per_mod[row][c] = (keys, values) or (keys, values, alpha) for row
+def draw_map_grid(per_mod, titles, cbar_labels, norms, *, xlim=XLIM, rows=MODS, row_names=ROW_NAME,
+                  size=HEX_SIZE, cmap=CMAP, cbar_ticks=None, cbar_format=None, first_row_norms=None):
+    """per_mod[row][c] = (keys, values[, alpha[, significant]]) for row
     (modality or session) and column c, or a dict(x=, y=, v=) of points (mm)
-    drawn as small circles instead of hexagons, with optional alpha.
+    drawn as small circles instead of hexagons, with optional alpha and significance.
     If supplied, first_row_norms gives the first row its own colorbars."""
     from matplotlib.cm import ScalarMappable
+    shaded = plt.get_cmap(cmap).with_extremes(bad="0.62")
     ncol, nrow = len(titles), len(rows)
     w = NATURE_DOUBLE_COL_IN if ncol > 2 else NATURE_DOUBLE_COL_IN * 0.6
     aspect = (YLIM[1] - YLIM[0]) / (xlim[1] - xlim[0])
@@ -105,11 +105,19 @@ def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, int
             outline(ax)
             if isinstance(per_mod[m][c], dict):
                 p = per_mod[m][c]
-                ax.scatter(p["x"], p["y"], c=p["v"], cmap=cmap, norm=norm, s=5, lw=0.2,
+                point_colors = dict(c=p["v"], cmap=cmap, norm=norm)
+                if "significant" in p:
+                    rgba = plt.get_cmap(cmap)(norm(p["v"]))
+                    rgba[~p["significant"]] = shaded.get_bad()
+                    point_colors = dict(c=rgba)
+                ax.scatter(p["x"], p["y"], **point_colors, s=5, lw=0.2,
                            edgecolors="0.5", alpha=p.get("alpha"), zorder=4)
             else:
-                keys, vals, *alpha = per_mod[m][c]
-                hexmap(ax, keys, vals, norm, cmap=cmap, size=size, alpha=alpha[0] if alpha else None)
+                keys, vals, *style = per_mod[m][c]
+                if len(style) == 2:
+                    vals = np.ma.masked_where(~style[1], vals)
+                hexmap(ax, keys, vals, norm, cmap=shaded if len(style) == 2 else cmap,
+                       size=size, alpha=style[0] if style else None)
             style_map(ax, r, c, nrow, xlim)
             if r == 0:
                 ax.set_title(titles[c])
@@ -137,6 +145,15 @@ def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, int
             elif not isinstance(norm, LogNorm):
                 cb.locator = plt.MaxNLocator(3)
                 cb.update_ticks()
+    return fig
+
+
+def map_grid(per_mod, titles, cbar_labels, norms, out_stem, captions, label, intro, xlim=XLIM,
+             rows=MODS, row_names=ROW_NAME, size=HEX_SIZE, out_dir=None, cmap=CMAP,
+             cbar_ticks=None, cbar_format=None, first_row_norms=None, figure_number=None):
+    fig = draw_map_grid(per_mod, titles, cbar_labels, norms, xlim=xlim, rows=rows, row_names=row_names,
+                        size=size, cmap=cmap, cbar_ticks=cbar_ticks, cbar_format=cbar_format,
+                        first_row_norms=first_row_norms)
     result = save_with_caption(fig, (out_dir or OUT) / out_stem, captions, label=label, intro=intro,
                                figure_number=figure_number)
     plt.close(fig)

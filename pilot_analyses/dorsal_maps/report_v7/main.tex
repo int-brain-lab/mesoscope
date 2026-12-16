@@ -136,7 +136,7 @@ Stimulus windows run from 0 to 300\,ms after stimulus onset, choice windows run 
 
 \paragraph{Decoders and cross-validation.}
 \begin{itemize}
-  \item A separate decoder is fit for each session $\times$ bin or BWM probe. Each fit uses all eligible neurons or the top ten. An observation needs at least ten units with finite, nonconstant target features.
+  \item A separate decoder is fit for each session $\times$ bin or BWM probe. Each fit uses all eligible neurons or the top ten. The figure captions give the minimum number of units with finite, nonconstant target features for each observation.
   \item \textbf{Best-ten selection (\figref{decoding_top10}):} rank neurons once per target using all eligible trials. For binary targets, absolute $d'$ is the absolute difference of the two class means divided by the root-mean-square of their within-class standard deviations. For wheel speed, rank by absolute Pearson $r$ between neural activity and continuous speed, pooling observations across trials and time bins. For trial-specific wheel speed, subtract the full-session per-bin means from both speed and neural activity before computing $r$. Both decoding maps use the same matched observations.
   \item \textbf{Outer loop:} 5-fold cross-validation over trials, with the same folds for every bin of a session. For binary targets the folds are stratified by class. Features are z-scored using training trials only.
   \item \textbf{Binary targets:} L2-regularised logistic regression with balanced class weights. The regularisation strength (6 values, $C$ from $10^{-4}$ to 10) is chosen by an inner 3-fold cross-validation on the training trials, maximising balanced accuracy. The dorsal decoding maps report ROC-AUC of the pooled held-out logistic decision scores (chance 0.5). Figure~\ref{fig:region_variance} retains the published balanced-accuracy values in the BWM paper reference row.
@@ -147,8 +147,25 @@ Stimulus windows run from 0 to 300\,ms after stimulus onset, choice windows run 
 \paragraph{Averaging.}
 Mesoscope maps average eligible sessions equally within each hexagon. BWM maps show individual probes. Headline numbers average over the matched session--hexagon pairs or insertions. Tuning fractions use only neurons with valid tests, with a minimum of ten valid neurons per observation.
 
+On the decoding maps with significance shading, each session--hexagon pair or probe is tested against 100 conditional null draws. The upper-tail $p$-value is $(1+k)/101$, where $k$ counts null scores at least as high as the observed score. Following the BWM regional analysis~[4], we combine the valid $p$-values of at least two sessions per mesoscope hexagon using Fisher's method. Each BWM dot uses its own probe-level test. We apply Benjamini--Hochberg correction separately for each target, modality row, and decoder size at $q=0.01$. Gray marks locations that do not pass this criterion. The color scale encodes the observed mean score for hexagons and the observed score for probes.
+
 \paragraph{Single-neuron statistics.}
-For task variables, we use the conditions-combined Mann--Whitney statistic (ccU) from the BWM single-cell analysis~[4]. We compare nonzero-contrast trials within stimulus-prior level and choice for stimulus side, and within stimulus-prior level and empirical stimulus side for choice and feedback. Within each stratum, we rank pooled responses and assign tied values their average rank. We sum the smaller of the two complementary $U$ statistics in each stratum and divide by the sum of the corresponding cross-class trial-pair counts. Sessions with biased blocks use the 0.2 and 0.8 prior levels. Sessions with only unbiased trials use the 0.5 prior level. \figref{mannwhitney_tuning} shows the full-session stimulus-side test for one mesoscope neuron.
+For task variables, we adapt the BWM single-cell analysis~[4] with a pooled-direction conditions-combined Mann--Whitney statistic (ccU). Stimulus side is tested within prior level and choice. Choice and feedback are tested within prior level and observed stimulus side. All three tests use nonzero-contrast trials. Sessions with biased blocks use priors 0.2 and 0.8. Sessions with only unbiased trials use prior 0.5.
+
+In each stratum $s$ containing both classes, we rank their pooled responses from smallest to largest and assign tied values their average rank. For class $g\in\{1,2\}$ with $n_{g,s}$ trials and rank sum $R_{g,s}$, the Mann--Whitney statistic is
+\[
+U_{g,s}=R_{g,s}-\frac{n_{g,s}(n_{g,s}+1)}{2}.
+\]
+Class labels are fixed across strata. We sum each class's $U$ values across strata, then take the smaller of the two totals and divide by the total number of cross-class trial pairs:
+\[
+\mathrm{ccU}=\frac{\min\bigl(\sum_s U_{1,s},\,\sum_s U_{2,s}\bigr)}{\sum_s n_{1,s}n_{2,s}}.
+\]
+Smaller ccU indicates stronger net separation in either direction. Opposing effects can cancel, with strata weighted by their cross-class trial-pair counts. The flagship statistic takes the minimum within each stratum before summing. The signed effect is
+\[
+\frac{\sum_s U_{1,s}-\sum_s U_{2,s}}{\sum_s n_{1,s}n_{2,s}}.
+\]
+Positive values indicate higher pooled ranks for left stimulus, left choice, or rewarded feedback, depending on the target. \figref{mannwhitney_tuning} shows the full-session stimulus-side, choice and feedback tests for one mesoscope neuron.
+In the standalone unstratified comparison figures, we rank the same trials together across strata. The normalized statistic is the smaller of the two raw Mann--Whitney $U$ values divided by $n_1n_2$, the number of cross-class trial pairs in the pooled data. We score it against the same conditional draws using the lower tail.
 For wheel speed we compute Pearson $r$ over the six bins and all trials with finite wheel values. For trial-specific wheel speed, we first subtract the across-trial mean from each bin of both neural activity and speed. We apply that subtraction separately to the observed and each randomized speed target.
 
 \paragraph{Target-specific randomizations.}
@@ -158,7 +175,7 @@ We reconstruct contiguous blocks from the acquisition trial order before applyin
   \item \textbf{Choice and feedback.} Within each contiguous block, empirical stimulus side and zero-contrast group, we pair successive eligible trials in acquisition order. Each disjoint pair independently has a one-half probability of exchanging its choice and feedback labels together. Any unpaired final trial keeps its labels.
   \item \textbf{Wheel speed.} We concatenate the eligible finite wheel trials of other sessions in the same modality in a seeded donor order, keeping trials in order within each donor. We sample a uniformly chosen contiguous chunk of the same length as the recipient trial set to form an imposter session. Chunks may span donor boundaries. Each trial retains all six bins, and raw and trial-specific wheel speed use the same imposter session for each draw.
 \end{itemize}
-For each single-neuron test we use 3{,}000 draws. The empirical $p$-value is $(1+k)/(1+3{,}000)$, where $k$ counts null statistics at least as extreme as the observed value, including ties. Extremeness is smaller ccU for task targets and larger absolute $r$ for wheel targets. Fractions count neurons with unadjusted $p<0.05$ among valid tests. Tests without a valid statistic or a movable target are omitted.
+For each single-neuron test we use 3{,}000 draws. The empirical $p$-value is $(1+k)/(1+3{,}000)$, where $k$ counts null statistics at least as extreme as the observed value, including ties. Extremeness is smaller ccU or normalized $U$ for task targets and larger absolute $r$ for wheel targets. Following the dual-threshold rule of the BWM single-cell analysis~[4], a neuron is significantly tuned to a binary target if pooled-direction ccU has $p<0.05$ and unstratified $U$ has $p<0.001$. Wheel tuning requires correlation $p<0.05$. Fractions use neurons with valid results for the required tests. Tests without a valid statistic or a movable target are omitted.
 
 \paragraph{Region and session variance (\figref{region_variance}).}
 \begin{itemize}
@@ -169,7 +186,7 @@ For each single-neuron test we use 3{,}000 draws. The empirical $p$-value is $(1
   \item \textbf{Shuffle control (mesoscope, BWM per probe):} the same decoders with the trials of all labels and of wheel speed permuted jointly, neural data untouched; 1 permutation per mesoscope score and 3 per probe, pooled per region. This plain trial permutation is less strict than the pseudo-session null of the decoding paper, which keeps the block structure, so the band can sit slightly lower, mainly for stimulus side and choice. For wheel speed the shuffled $R^2$ is not zero: the stereotyped speed profile after movement onset is still predicted from the stereotyped neural time course. In \figref{region_variance}a the baseline is shown as the 5--95th percentile and median of the shuffled scores per region (for the decoding paper: of the pseudo-session null medians); for trial-specific wheel speed it lies at $R^2 \approx 0$, under the dashed chance line.
   \item \textbf{Statistics, mesoscope only.} In BWM nearly every session has one probe, so session variance cannot be separated from probe-to-probe variance. The decoding-paper tables do not help either: few sessions have scores in two or more of these regions, and those regions are usually adjacent along one probe. Log neuron count is included as a covariate in the region test and mixed model and is regressed out before the session tests.
   \item \textbf{Example mice (\figref{region_variance}b):} among mice with at least 10 sessions and 7 regions, the most region-dominated, the most balanced and the most session-dominated by the per-mouse fits, averaged over stimulus side and feedback. Scores have log $N$ regressed out; rows (sessions) follow their mean-score order before omissions, columns (regions) follow the Allen order, and the colour scale is shared per variable. Subject to the five-region minimum, the display omits the fewest rows and columns in total. When tied, it drops more sessions to retain more regions.
-  \item \textbf{Panel a inset and layout:} the inset gives the mesoscope region share of the mixed model with its likelihood-ratio test; y axes are shared within ROC-AUC, published balanced accuracy and $R^2$.
+  \item \textbf{Panel a inset and layout.} The inset gives the mesoscope region share of the mixed model with its likelihood-ratio test. The mesoscope and BWM per-probe axes for overall and trial-specific wheel speed start at $R^2=-0.1$.
   \item \textbf{Per mouse:} the same model without the animal term, score $\sim$ log $N$ + (1$|$region) + (1$|$session), fitted separately in each mouse with at least 4 sessions (11 of 12 mice). To separate mouse-specific from shared region effects, the pooled model was also fitted with an additional region $\times$ mouse term (reported in the text, not in \figref{region_variance}d).
   \item \textbf{Session within mouse (permutation):} as the session test below, but scores are centred per region and mouse, and session labels are shuffled within region and mouse, so differences between mice do not contribute.
   \item \textbf{Mixed model:} score $\sim$ log $N$ + (1$|$region) + (1$|$animal) + (1$|$session), crossed random effects, REML (statsmodels~[7]). Each component's share is its variance over the total, and each is tested by a likelihood-ratio test against the model without it ($\chi^2_{0/1}$ mixture). Uncertainty in (session + animal share) $-$ region share comes from an animal-level bootstrap: 200 resamples of animals with replacement (a repeated animal and its sessions count as new ones), each refitted with a GPU implementation of the same REML model (\texttt{reml.py}, matches statsmodels to 4 decimals).
@@ -214,6 +231,8 @@ Depth coverage and its effect on the number of eligible BWM insertions are shown
 \IfFileExists{figures/pca_meso_shared_basis.tex}{\input{figures/pca_meso_shared_basis}}{}
 \input{figures/null_randomization}
 \input{figures/mannwhitney_tuning}
+\IfFileExists{figures/responsiveness.tex}{\input{figures/responsiveness}}{}
+\IfFileExists{figures/regional_peth.tex}{\input{figures/regional_peth}}{}
 
 \FloatBarrier
 \subsection*{Supplementary notes}

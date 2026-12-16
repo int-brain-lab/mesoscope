@@ -135,9 +135,15 @@ def _spectral(A, b, Q, alphas, nb, inner):
 
 
 def decode_loto_targets(F, sets, targets, *, lags, target, batch=64, alphas=ALPHAS):
-    """Score a bank of target vectors with the same CV as decode on fixed sets."""
+    """Score target vectors on fixed sets, reusing the fits' feature decomposition.
+
+    A Boolean mask for `target` selects which response vectors are residualized.
+    A string applies the same response treatment to every vector.
+    """
     Y = torch.as_tensor(targets, dtype=torch.float64, device=DEVICE)
     n_draws, n_trials, n_bins = Y.shape
+    residual = (target == "residual" if isinstance(target, str)
+                else torch.as_tensor(target, dtype=torch.bool, device=DEVICE)[:, None, None])
     features = torch.as_tensor(F, dtype=torch.float64, device=DEVICE)
     alpha = torch.as_tensor(alphas, dtype=torch.float64, device=DEVICE)
     eye = torch.eye(n_bins, dtype=Y.dtype, device=DEVICE)
@@ -145,8 +151,8 @@ def decode_loto_targets(F, sets, targets, *, lags, target, batch=64, alphas=ALPH
     responses = []
     for train, test in folds:
         b, held = Y[:, train], Y[:, test]
-        if target == "residual":
-            means = b.mean(dim=1, keepdim=True)
+        if not isinstance(residual, bool) or residual:
+            means = b.mean(dim=1, keepdim=True) * residual
             b, held = b - means, held - means
         responses.append((b.flatten(1), held.flatten(1)))
     held = torch.cat([test for _, test in responses], dim=1)

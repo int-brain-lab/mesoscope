@@ -34,6 +34,10 @@ NATURE_ONEHALF_COL_IN = 136 / 25.4  # ~5.35 in
 NATURE_DOUBLE_COL_IN = 183 / 25.4   # ~7.20 in
 NATURE_MAX_HEIGHT_IN = 247 / 25.4   # ~9.72 in
 
+# Binary task colors keyed by the recorded choice and reward labels.
+CHOICE_COLORS = {1: "#b53d78", -1: "#207649"}  # CW (left), CCW (right)
+FEEDBACK_COLORS = {1: "#64439a", 0: "#a86100"}  # rewarded, unrewarded
+
 _ALLEN = None
 
 
@@ -141,7 +145,7 @@ def panel_label(ax, letter, x=-0.12, y=1.05, fontsize=8):
 
 
 def save_with_caption(fig, out_stem: Path, panel_captions: list[str],
-                       label: str, intro: str = '', *, compile_pdf=True, figure_number=None):
+                       label: str, intro: str = '', *, compile_pdf=True, figure_number=None, bbox_inches='tight'):
     """
     Produce the final deliverable for one figure:
       - `<out_stem>_panels.pdf`: the raw matplotlib panels (no caption)
@@ -161,7 +165,7 @@ def save_with_caption(fig, out_stem: Path, panel_captions: list[str],
     tex_path = out_stem.with_suffix('.tex')
     final_pdf = out_stem.with_suffix('.pdf')
 
-    fig.savefig(panels_pdf, bbox_inches='tight')
+    fig.savefig(panels_pdf, bbox_inches=bbox_inches)
     fig_width_in = fig.get_size_inches()[0]
 
     letters = [chr(ord('a') + i) for i in range(len(panel_captions))]

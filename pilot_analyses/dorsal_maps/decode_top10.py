@@ -11,8 +11,9 @@ import pandas as pd
 
 from common import MIN_NEURONS, bin_neurons, feature_dir
 from decode_probe import XYZ, probe_output
-from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_SIZE, TARGETS,
-                       apply_coverage, decode_sets, excluded_sessions, valid_pools)
+from decode_v2 import (BINARY, MIN_TRIALS, N_PICK, OUT_V2, REPORT_HEX_MIN_NEURONS, REPORT_HEX_SIZE,
+                       TARGETS, apply_coverage, decode_sets, eligible_meso_hex_scores,
+                       excluded_sessions, valid_pools)
 from make_bwm_depth import STREAMLINE_MODALITY
 from sessions import load_session
 
@@ -133,6 +134,7 @@ def decoder_centroids(modality):
 def run(modality):
     exclude = excluded_sessions() if modality == "meso" else set()
     probes = None if modality == "meso" else pd.read_parquet(probe_output(modality))
+    min_neurons = REPORT_HEX_MIN_NEURONS if modality == "meso" else N_PICK
     if probes is not None:
         probes = probes.drop_duplicates("pid").set_index("pid")
     rows = []
@@ -143,7 +145,8 @@ def run(modality):
             continue
         checkpoint = checkpoints / f"{path.stem}.pqt"
         if checkpoint.exists():
-            rows.extend(pd.read_parquet(checkpoint).to_dict("records"))
+            saved = pd.read_parquet(checkpoint)
+            rows.extend((eligible_meso_hex_scores(saved) if modality == "meso" else saved).to_dict("records"))
             continue
         s = apply_coverage(path.stem, load_session([path]), modality)
         if len(s["choice"]) < MIN_TRIALS:
@@ -151,7 +154,7 @@ def run(modality):
         if probes is None:
             keys = bin_neurons(s["xyz"], size=REPORT_HEX_SIZE)
             bins, counts = np.unique(keys, return_counts=True)
-            bins = bins[counts >= N_PICK]
+            bins = bins[counts >= min_neurons]
             pools = [np.flatnonzero(keys == k) for k in bins]
             loc = [dict(session=path.stem, hex=k) for k in bins]
         else:
@@ -163,6 +166,9 @@ def run(modality):
         if not pools:
             continue
         candidates = {t: valid_pools(s, pools, t) for t in TARGETS}
+        # Keep location indices aligned when excluding undersized candidate pools.
+        candidates = {target: [pool if len(pool) >= min_neurons else pool[:0] for pool in pools]
+                      for target, pools in candidates.items()}
         selected = selected_units(s, candidates)
         scores = decode_sets(s, {t: list(sets.values()) for t, sets in selected.items()})
         session_rows = []

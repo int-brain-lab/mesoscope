@@ -9,9 +9,10 @@ from scipy.stats import rankdata
 import torch
 
 from common import _strata, bin_neurons, MIN_NEURONS
+from conditional_tuning import POOLED_CCU_VERSION, UNSTRATIFIED_U_VERSION, unit_tuning_dir
 from decode_top10 import WheelRanking, select_for_target
-from decode_v2 import (BINARY, MIN_TRIALS, REPORT_HEX_SIZE, TARGETS, WHEEL, apply_coverage, ridge,
-                       valid_neurons, valid_pools)
+from decode_v2 import (BINARY, MIN_TRIALS, REPORT_HEX_MIN_NEURONS, REPORT_HEX_SIZE, TARGETS, WHEEL,
+                       apply_coverage, ridge, sample_decoder_units, valid_neurons, valid_pools)
 from gpu_decode import DEVICE, decode_binary, decode_binary_targets
 from make_bwm_depth import STREAMLINE_MODALITY
 from null_targets import DECODER_DRAWS, DECODER_SMOKE, N_DRAWS, ROOT, VERSION, NullCatalog, WheelUnavailable
@@ -19,6 +20,41 @@ from sessions import load_session, session_files
 
 
 LABEL = {"stim": "stim_left", "choice": "choice", "feedback": "reward"}
+
+
+def pooled_masks(session, target):
+    return tuple(np.logical_or.reduce(masks) for masks in zip(*_strata(session, target)))
+
+
+def unstratified_u(session, source, target, units, n_draws=N_DRAWS):
+    """Score normalized pooled U against the same conditional labels as ccU."""
+    first, second = pooled_masks(session, target)
+    eligible = first | second
+    observed = first[eligible]
+    count = observed.sum()
+    pairs = count * (len(observed) - count)
+    result = pd.DataFrame(dict(statistic=np.nan, p=np.nan, draws=0), index=units)
+    if not pairs or not len(units):
+        return result
+    null = source.read(target, range(n_draws), source.view())[LABEL[target]][:, eligible] == 1
+    if not np.all(null.sum(axis=1) == count):
+        raise ValueError(f"{target}: null changed the pooled class counts.")
+    # Ranks are integer or half-integer. Choose a dtype that sums them exactly.
+    n = len(observed)
+    dtype = np.float32 if n * (n + 1) <= 2**24 else np.float64
+    labels = np.vstack([observed, null]).astype(dtype)
+    movable = np.any(null != observed)
+    activity = session["X_task"][:, :, BINARY.index(target)]
+    for start in range(0, len(units), 256):
+        ids = units[start:start + 256]
+        ranks = rankdata(activity[ids][:, eligible], axis=1).astype(dtype)
+        u = labels @ ranks.T - count * (count + 1) / 2
+        folded = np.minimum(u, pairs - u)
+        result.loc[ids, "statistic"] = folded[0].astype(np.float64) / pairs
+        result.loc[ids, "draws"] = n_draws
+        if movable:
+            result.loc[ids, "p"] = (1 + np.count_nonzero(folded[1:] <= folded[0], axis=0)) / (1 + n_draws)
+    return result
 
 
 def publish_result(temporary, destination):
@@ -54,7 +90,7 @@ def null_summary(empirical, null, *, tail, movable=True):
 
 
 class MannWhitney:
-    """Rank once per neuron and score complementary U values from a target batch."""
+    """Rank within strata and pool class-one U before folding each draw."""
     def __init__(self, features, empirical, target):
         self.target, self.n = target, features.shape[1]
         self.strata = []
@@ -66,7 +102,7 @@ class MannWhitney:
                 self.strata.append((indices, a, b, ranks))
         self.den = sum(a * b for _, a, b, _ in self.strata)
 
-    def score(self, labels):
+    def pooled_u(self, labels):
         labels = np.atleast_2d(labels)
         if not self.den:
             return np.full((len(labels), self.n), np.nan)
@@ -76,8 +112,14 @@ class MannWhitney:
             if np.any(x.sum(axis=1) != a):
                 raise ValueError(f"{self.target}: null changed a Mann–Whitney stratum's class counts")
             u = torch.as_tensor(x, device=DEVICE, dtype=torch.float64) @ ranks - a * (a + 1) / 2
-            total += torch.minimum(u, a * b - u)
-        return (total / self.den).cpu().numpy()
+            total += u
+        return total.cpu().numpy()
+
+    def score(self, labels):
+        total = self.pooled_u(labels)
+        if not self.den:
+            return total
+        return np.minimum(total, self.den - total) / self.den
 
 
 def normalized(x, axes):
@@ -134,6 +176,9 @@ def tuning(session, source, view, target, n_draws, batch):
         targets = WheelCorrelation.prepare(targets, target == "wheel_trial")
     frames = [pd.DataFrame(dict(unit=np.flatnonzero(~valid), p=np.nan, draws=0,
                                 requested_draws=n_draws, status="invalid_features"))]
+    if not wheel:
+        frames[0] = frames[0].assign(statistic=np.nan, signed_effect=np.nan,
+                                    null_q05=np.nan, null_median=np.nan, null_q95=np.nan)
     for ids in np.array_split(selected, max(1, (len(selected) + 255) // 256)):
         if not len(ids):
             continue
@@ -146,6 +191,9 @@ def tuning(session, source, view, target, n_draws, batch):
             estimates.append(score_null(targets[i:i + batch]))
         summary = null_summary(observed, np.concatenate(estimates), tail="absolute" if wheel else "lower",
                                movable=moved)
+        if not wheel:
+            total = statistic.pooled_u(y)[0]
+            summary["signed_effect"] = (2 * total - statistic.den) / statistic.den if statistic.den else total
         frames.append(pd.DataFrame(dict(unit=ids, **summary)))
     return pd.concat(frames, ignore_index=True).sort_values("unit", ignore_index=True)
 
@@ -155,7 +203,7 @@ def decoder_layout(session, modality, pid):
         return [np.arange(len(session["xyz"]))], [pid]
     keys = bin_neurons(session["xyz"], size=REPORT_HEX_SIZE)
     bins, n = np.unique(keys, return_counts=True)
-    bins = bins[n >= MIN_NEURONS]
+    bins = bins[n >= REPORT_HEX_MIN_NEURONS]
     return [np.flatnonzero(keys == h) for h in bins], list(bins)
 
 
@@ -178,17 +226,31 @@ def decoder_score(session, target, pools, method):
     return scores
 
 
-def decoding(session, source, view, target, n_draws, batch, modality, pid, method, checkpoint=None):
+def decoding(session, source, view, target, n_draws, batch, modality, pid, method, checkpoint=None,
+             *, sample_size=None, sample_seed=0):
     if not len(session["xyz"]):
         return pd.DataFrame()
     pools, locations = decoder_layout(session, modality, pid)
     candidates = valid_pools(session, pools, target)
-    indices = [i for i, p in enumerate(candidates) if len(p) >= MIN_NEURONS]
+    minimum = REPORT_HEX_MIN_NEURONS if modality == "meso" else MIN_NEURONS
+    if sample_size is not None:
+        if method != "all" or sample_size < 1:
+            raise ValueError("Fixed random samples require the all-neuron decoder mode and a positive size.")
+        minimum = max(minimum, sample_size)
+    indices = [i for i, p in enumerate(candidates) if len(p) >= minimum]
     if not indices:
         return pd.DataFrame()
-    pools = [candidates[i] for i in indices]
     keys = [locations[i] for i in indices]
-    counts = [len(p) for p in pools]
+    counts = [len(candidates[i]) for i in indices]
+    metadata = dict(location=keys, n_candidates=counts)
+    if sample_size is not None:
+        selected = [sample_decoder_units(pools[i], candidates[i], sample_size, seed=sample_seed,
+                                         session=pid, location=key) for i, key in zip(indices, keys)]
+        metadata.update(sampled_units=[units.tolist() for units in selected], sample_seed=sample_seed)
+        pools = selected
+    else:
+        pools = [candidates[i] for i in indices]
+    pool_sizes = [len(p) for p in pools]
     field = LABEL.get(target, "wheel_y")
     fixed_wheel = target not in BINARY and method == "all"
     moved = target not in BINARY
@@ -235,12 +297,14 @@ def decoding(session, source, view, target, n_draws, batch, modality, pid, metho
                     publish_result(temporary, checkpoint)
     except WheelUnavailable:
         observed = decoder_score(session, target, pools, method)
-        return pd.DataFrame(dict(location=keys, n_candidates=counts, statistic=observed,
+        if method != "top10":
+            metadata["n_neurons"] = pool_sizes
+        return pd.DataFrame(dict(**metadata, statistic=observed,
                                  status="no_donor_chunk", p=np.nan, draws=0,
                                  requested_draws=n_draws))
-    neurons = np.where(np.isfinite(observed), MIN_NEURONS, np.nan) if method == "top10" else counts
+    neurons = np.where(np.isfinite(observed), MIN_NEURONS, np.nan) if method == "top10" else pool_sizes
     summary = null_summary(observed, estimates, tail="upper", movable=moved)
-    return pd.DataFrame(dict(location=keys, n_candidates=counts, n_neurons=neurons, **summary))
+    return pd.DataFrame(dict(**metadata, n_neurons=neurons, **summary))
 
 
 def main():
@@ -254,8 +318,11 @@ def main():
     parser.add_argument("--draws", type=int)
     parser.add_argument("--production", action="store_true", help=f"Use {DECODER_DRAWS} draws for decoding.")
     parser.add_argument("--batch", type=int, default=64)
+    parser.add_argument("--unstratified", action="store_true", help="Score the regular U test for binary tuning.")
     args = parser.parse_args()
     is_tuning = args.analysis == "tuning"
+    if args.unstratified and (not is_tuning or set(args.target or BINARY) - set(BINARY)):
+        parser.error("--unstratified requires binary tuning targets.")
     n = args.draws if args.draws is not None else (N_DRAWS if is_tuning else
                                                    DECODER_DRAWS if args.production else DECODER_SMOKE)
     if not 1 <= n <= N_DRAWS or args.batch < 1:
@@ -264,26 +331,37 @@ def main():
     groups = session_files(args.modality, report=True)
     if args.session and set(args.session) - (set(groups) & set(catalog.donors)):
         parser.error("Every requested session must have features and an aligned catalog record")
-    output = args.catalog / "significance" / args.analysis / args.modality / (args.method if not is_tuning else "unit")
+    output = args.catalog / "significance" / "decoding" / args.modality / args.method
     for sid in args.session or sorted(set(groups) & set(catalog.donors)):
         source = catalog.session(sid)
         view = source.view()
         for file in groups[sid]:
             session = apply_coverage(sid, load_session([file]), args.modality)
             source.validate(session, view)
-            for target in dict.fromkeys(args.target or TARGETS):
-                path = output / target / f"{file.stem}_{n}_{source.fingerprint[:12]}_{catalog.fingerprint[:12]}.pqt"
+            for target in dict.fromkeys(args.target or (BINARY if args.unstratified else TARGETS)):
+                folder = (unit_tuning_dir(args.catalog, args.modality, target, unstratified=args.unstratified)
+                          if is_tuning else output / target)
+                path = folder / f"{file.stem}_{n}_{source.fingerprint[:12]}_{catalog.fingerprint[:12]}.pqt"
                 if path.exists():
                     continue
                 path.parent.mkdir(parents=True, exist_ok=True)
-                checkpoint = path.with_suffix(".partial.npz")
-                if is_tuning:
+                cutoff = f".n{REPORT_HEX_MIN_NEURONS}" if not is_tuning and args.modality == "meso" else ""
+                checkpoint = path.with_suffix(f"{cutoff}.partial.npz")
+                if args.unstratified:
+                    units = np.flatnonzero(valid_neurons(session, target))
+                    frame = unstratified_u(session, source, target, units, n)
+                    frame = frame.reindex(np.arange(len(session["xyz"]))).fillna({"draws": 0})
+                    frame = frame.astype({"draws": int}).rename_axis("unit").reset_index()
+                elif is_tuning:
                     frame = tuning(session, source, view, target, n, args.batch)
                 else:
                     frame = decoding(session, source, view, target, n, args.batch, args.modality, file.stem,
                                      args.method, checkpoint=checkpoint)
                 frame = frame.assign(session=sid, probe=file.stem, target=target, catalog_version=VERSION,
                                      catalog_fingerprint=catalog.fingerprint)
+                if is_tuning and target in BINARY:
+                    version = UNSTRATIFIED_U_VERSION if args.unstratified else POOLED_CCU_VERSION
+                    frame = frame.assign(tuning_statistic=version)
                 tmp = path.with_suffix(".tmp")
                 frame.to_parquet(tmp, index=False)
                 publish_result(tmp, path)

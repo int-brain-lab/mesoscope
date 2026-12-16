@@ -383,7 +383,8 @@ def plot_region_scores(ax, df, shared, t, rng):
                    lw=0.4 if "p" in dr else 0.2, zorder=2)
         if len(v):
             ax.plot([i - 0.3, i + 0.3], [np.median(v)] * 2, color="k", lw=0.9, zorder=3)
-    ax.axhline(CHANCE[t], color="0.5", lw=0.5, ls="--", zorder=1)
+    if t is not None:
+        ax.axhline(CHANCE[t], color="0.5", lw=0.5, ls="--", zorder=1)
 
 
 def figure(d, shared, st, pm, example_tests):
@@ -422,6 +423,8 @@ def figure(d, shared, st, pm, example_tests):
                 ax.tick_params(labelleft=False)
             if r == 0 and c == 0:
                 ax.text(-0.45, 1.12, "a", transform=ax.transAxes, fontsize=8, fontweight="bold")
+
+    share["R2"].set_ylim(bottom=-0.1)
 
     mice, kinds = example_mice(d, pm)
     symbols = dict(zip(mice, (("o", "#8456a1"), ("s", "#3d719f"), ("^", "#b95b18"))))

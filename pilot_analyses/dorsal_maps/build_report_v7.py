@@ -45,9 +45,11 @@ FIGURES = {  # key in main.tex: output stem (path without suffix)
     "population": MATCHED / "fig3_population",
     "null_randomization": MATCHED / "randomization",
     "mannwhitney_tuning": MATCHED / "mannwhitney_tuning",
+    "responsiveness": MATCHED / "responsiveness" / "responsiveness",
+    "regional_peth": MATCHED / "regional_peth" / "regional_peth",
 }
 WHEEL_FIGURES = {"rasters", "checks"}
-OPTIONAL_FIGURES = {"pca_meso_maps", "pca_meso_shared_basis"}
+OPTIONAL_FIGURES = {"pca_meso_maps", "pca_meso_shared_basis", "responsiveness", "regional_peth"}
 
 
 def caption_of(stem):

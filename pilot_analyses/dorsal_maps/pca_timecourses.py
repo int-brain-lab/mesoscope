@@ -103,20 +103,27 @@ def interpolation_support(intervals, times, offsets):
 class LocalMeso:
     """Read-only ALF source with the small ONE interface used by the extractor."""
 
-    def __init__(self, path):
+    def __init__(self, path, fallback=None):
         self.path = path
+        self.fallback = fallback
 
     def eid2path(self, eid):
         return self.path
 
     def list_collections(self, eid, *, collection):
-        return [p.relative_to(self.path).as_posix() for p in self.path.glob(collection) if p.is_dir()]
+        roots = (self.path,) if self.fallback is None else (self.path, self.fallback)
+        return sorted({p.relative_to(root).as_posix()
+                       for root in roots for p in root.glob(collection) if p.is_dir()})
 
     def list_datasets(self, eid, *, collection):
-        return [p.relative_to(self.path).as_posix() for p in (self.path / collection).iterdir() if p.is_file()]
+        roots = (self.path,) if self.fallback is None else (self.path, self.fallback)
+        return sorted({p.relative_to(root).as_posix()
+                       for root in roots for p in (root / collection).glob("*") if p.is_file()})
 
     def load_dataset(self, eid, dataset, *, collection, download_only=False):
         path = self.path / collection / dataset
+        if self.fallback is not None and not path.is_file():
+            path = self.fallback / collection / dataset
         if not path.is_file():
             raise FileNotFoundError(path)
         return path if download_only else np.load(path)
@@ -188,8 +195,14 @@ def bwm_samples(one, pid, intervals):
 def extract(one, modality, session, location, *, hexes=None, cache=CACHE):
     unit_id = session if modality == "meso" else location
     path = cache / modality / f"{unit_id}.npz"
-    if path.exists():
+    if path.exists() and hexes is None:
         return path
+    if path.exists():
+        with np.load(feature_dir(modality) / f"{unit_id}.npz") as feature, np.load(path) as cached:
+            keys = bin_neurons(feature["xyz"], size=REPORT_HEX_SIZE)
+            needed = np.flatnonzero(np.isin(keys, hexes))
+            if np.isin(needed, cached["unit_indices"]).all():
+                return path
     with np.load(feature_dir(modality) / f"{unit_id}.npz") as z:
         original = dict(z)
     collection = str(original["task_collection"]) if modality == "meso" else "alf"

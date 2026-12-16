@@ -132,6 +132,13 @@ def wheel_speed(wheel_times, wheel_pos, intervals):
 # ---------------------------------------------------------------------------
 # neural features
 # ---------------------------------------------------------------------------
+def window_queries(intervals, n_sub=8):
+    """Midpoints of equal subdivisions of each interval for interpolation."""
+    iv = np.asarray(intervals).reshape(-1, 2)
+    fractions = (np.arange(n_sub) + 0.5) / n_sub
+    return (iv[:, :1] + (iv[:, 1:] - iv[:, :1]) * fractions).ravel()
+
+
 def interp_window_means(signal, frame_times, offsets, intervals, n_sub=8, chunk=64):
     """Mean of each ROI's linearly interpolated trace in each interval.
 
@@ -141,8 +148,7 @@ def interp_window_means(signal, frame_times, offsets, intervals, n_sub=8, chunk=
     """
     shp = intervals.shape[:-1]
     iv = intervals.reshape(-1, 2)
-    frac = (np.arange(n_sub) + 0.5) / n_sub
-    q = (iv[:, :1] + (iv[:, 1:] - iv[:, :1]) * frac).ravel()  # (K * n_sub,)
+    q = window_queries(iv, n_sub)
     T = frame_times.size
     out = np.empty((signal.shape[0], iv.shape[0]), np.float32)
     for i0 in range(0, signal.shape[0], chunk):

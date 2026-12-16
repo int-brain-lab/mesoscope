@@ -7,6 +7,7 @@ and decode_top10.py for full-session best-ten scores.
 import sys
 import warnings
 from pathlib import Path
+from zlib import crc32
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ import ridge  # noqa: E402
 
 HEX_V2 = 0.5
 REPORT_HEX_SIZE = 0.25  # mm, centre to vertex
+REPORT_HEX_MIN_NEURONS = 100
 N_PICK = MIN_NEURONS
 MIN_TRIALS = 50
 WHEEL = dict(inner="loto", lags=(-1, 0, 1))
@@ -61,9 +63,16 @@ def valid_pools(session, pools, target):
     return [pool[valid[pool]] for pool in pools]
 
 
-def all_score_rows(session, pools, locations, cached=None):
+def sample_decoder_units(pool, candidates, size, *, seed, session, location):
+    """Use the same random neuron ordering for a location across decoder targets."""
+    rng = np.random.default_rng(crc32(f"{seed}:{session}:{location}".encode()))
+    order = rng.permutation(pool)
+    return np.sort(order[np.isin(order, candidates)][:size])
+
+
+def all_score_rows(session, pools, locations, cached=None, *, min_neurons=N_PICK):
     target_pools = {t: valid_pools(session, pools, t) for t in TARGETS}
-    keep = {t: [i for i, p in enumerate(target_pools[t]) if len(p) >= N_PICK] for t in TARGETS}
+    keep = {t: [i for i, p in enumerate(target_pools[t]) if len(p) >= min_neurons] for t in TARGETS}
     n_trials = len(session["choice"])
     reused = {}
     if cached:
@@ -123,15 +132,22 @@ def excluded_sessions():
     return low | set(CLOCK_OFFSET)
 
 
-def run_session(sid, s, hex_size, cached=None):
+def run_session(sid, s, hex_size, cached=None, *, min_neurons=None):
     if len(s["choice"]) < MIN_TRIALS:
         return pd.DataFrame()
+    if min_neurons is None:
+        min_neurons = REPORT_HEX_MIN_NEURONS if hex_size == REPORT_HEX_SIZE else N_PICK
     keys = bin_neurons(s["xyz"], size=hex_size)
     bins, counts = np.unique(keys, return_counts=True)
-    bins = bins[counts >= N_PICK]
+    bins = bins[counts >= min_neurons]
     pools = [np.flatnonzero(keys == k) for k in bins]
     locations = [dict(session=sid, hex=k) for k in bins]
-    return pd.DataFrame(all_score_rows(s, pools, locations, cached)) if pools else pd.DataFrame()
+    return pd.DataFrame(all_score_rows(s, pools, locations, cached, min_neurons=min_neurons)) if pools else pd.DataFrame()
+
+
+def eligible_meso_hex_scores(scores):
+    """Apply the report hex-grid cutoff to cached all-neuron or best-ten scores."""
+    return scores if scores.empty else scores.loc[scores.n_neurons.ge(REPORT_HEX_MIN_NEURONS)]
 
 
 def out_name(modality, hex_size=HEX_V2, *, legacy=False):
@@ -148,7 +164,9 @@ def run(modality, hex_size=HEX_V2):
     res, base = [], []
     prior = {}
     path = OUT / "v2" / out_name(modality, hex_size).name
-    if modality == "meso" and hex_size == REPORT_HEX_SIZE and path.exists():
+    standard_meso = modality == "meso" and hex_size == REPORT_HEX_SIZE
+    min_neurons = REPORT_HEX_MIN_NEURONS if standard_meso else N_PICK
+    if standard_meso and path.exists():
         # Meso task/wheel features, coverage masks, folds and decoder scores are unchanged.
         old = pd.read_parquet(path).dropna(subset=["all"])
         prior = {sid: g.set_index(["hex", "target", "n_neurons", "n_trials"])["all"].to_dict()
@@ -161,11 +179,11 @@ def run(modality, hex_size=HEX_V2):
         if path.exists():
             df = pd.read_parquet(path)
         else:
-            df = run_session(sid, s, hex_size, prior.get(sid))
+            df = run_session(sid, s, hex_size, prior.get(sid), min_neurons=min_neurons)
             tmp = path.with_suffix(".tmp")
             df.to_parquet(tmp, index=False)
             tmp.replace(path)
-        res.append(df)
+        res.append(eligible_meso_hex_scores(df) if standard_meso else df)
         if len(s["choice"]) >= MIN_TRIALS:
             base.append(dict(session=sid, bin_baseline=ridge.bin_baseline(s["wheel_y"])))
         print(modality, i, len(groups), sid, len(df), flush=True)
