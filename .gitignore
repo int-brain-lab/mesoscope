@@ -127,3 +127,6 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# session_variability outputs: coordinate tables stay on the server, figures may be committed
+pilot_analyses/session_variability/output/**/*.csv
