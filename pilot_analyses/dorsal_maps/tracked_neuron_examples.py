@@ -25,7 +25,7 @@ from responsiveness import OUT as RESPONSE_OUT, aligned_table
 from sessions import session_files
 
 
-def read_tracking(session_path):
+def read_tracking(session_path, *, roi_metadata_path=None):
     """Read headerless tracking CSVs in ROI order, preserving empty entries."""
     fields = {}
     fovs = sorted((session_path / "alf").glob("FOV_*"))
@@ -34,7 +34,8 @@ def read_tracking(session_path):
     for fov in fovs:
         path = fov / "mpciROIs.clusterUIDs.csv"
         if path.is_file():
-            n = len(np.load(fov / "mpciROIs.mpciROITypes.npy", mmap_mode="r"))
+            metadata_fov = fov if roi_metadata_path is None else roi_metadata_path / "alf" / fov.name
+            n = len(np.load(metadata_fov / "mpciROIs.mpciROITypes.npy", mmap_mode="r"))
             rows = [row.strip() for row in path.read_text(encoding="utf-8-sig").splitlines()]
             if len(rows) < n or any(rows[n:]):
                 raise ValueError(f"{path} does not align with {n} ROI rows.")
