@@ -6,3 +6,7 @@ output/neuron_sessions.parquet
 output/*.log
 __pycache__/
 output/region_positions.parquet
+output/sessions20/
+output/v27/
+output/tuning_neuron_sessions.parquet
+output/*/*.log

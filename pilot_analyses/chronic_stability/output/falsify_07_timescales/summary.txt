@@ -1,0 +1,24 @@
+=== FALSIFICATION CHECK #2 (STUDY #7): ITI-ONLY, SPONTANEOUS & SNR-CONTROLLED TAU_I (281.1s) ===
+
+Sessions analyzed: 45 | Chronic ROICaT pairs: 108 (4 mice)
+
+1. Dorsal Hierarchy (Sensory VISp/VISrl vs. Higher RSPagl/MOp/MOs):
+  tau_full        : sensory med=0.0142s (n=90) -> higher med=0.0237s (n=11) | MWU p=2.96e-03
+  tau_qiti        : sensory med=0.0581s (n=90) -> higher med=0.0680s (n=11) | MWU p=3.15e-02
+  tau_spont       : sensory med=0.0521s (n=44) -> higher med=0.0679s (n=2) | MWU p=nan
+  tau_norm_full   : sensory med=0.2118s (n=90) -> higher med=0.3460s (n=11) | MWU p=1.94e-04
+  tau_norm_qiti   : sensory med=0.4021s (n=90) -> higher med=0.5277s (n=11) | MWU p=4.51e-04
+  tau_norm_spont  : sensory med=0.3909s (n=44) -> higher med=0.6730s (n=2) | MWU p=nan
+
+2. Within-Area tau vs 0.8/0.2 Prior |d'| (controlling for region + mean/std/ac1):
+  r_raw_full            : mean r=+0.0387 (n=132 reg-sess, Wilcoxon p=9.06e-12)
+  r_qiti                : mean r=+0.0318 (n=132 reg-sess, Wilcoxon p=1.75e-11)
+  r_norm_qiti_part_snr  : mean r=+0.0251 (n=132 reg-sess, Wilcoxon p=2.59e-08)
+
+3. Chronic Single-Cell tau_i Persistence (ROICaT pairs, Raw vs Partial|Rate+SD+AC1 vs Spatial-NN):
+  full         (n=108 pairs, 4 mice): raw r=0.590 | partial|rate+SD+AC1 r=0.270 vs NN=0.057 (p=1.87e-19)
+  qiti         (n=108 pairs, 4 mice): raw r=0.229 | partial|rate+SD+AC1 r=0.077 vs NN=0.022 (p=2.76e-19)
+  spont        (n=33 pairs, 2 mice): raw r=0.206 | partial|rate+SD+AC1 r=0.066 vs NN=0.006 (p=4.66e-10)
+  norm_full    (n=108 pairs, 4 mice): raw r=0.483 | partial|rate+SD+AC1 r=0.436 vs NN=0.070 (p=1.87e-19)
+  norm_qiti    (n=108 pairs, 4 mice): raw r=0.164 | partial|rate+SD+AC1 r=0.175 vs NN=0.032 (p=2.27e-19)
+  norm_spont   (n=33 pairs, 2 mice): raw r=0.135 | partial|rate+SD+AC1 r=0.162 vs NN=0.012 (p=2.33e-10)

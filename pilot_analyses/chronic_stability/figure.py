@@ -5,6 +5,7 @@ chronic_stability.pdf  cross-day reliability metrics (stability.py output),
                        every metric against its even/odd within-day baseline
 summary.txt
 """
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -522,6 +523,382 @@ def _region_figure(d, pos):
     return stats, slopes
 
 
+# 20-value profile (stability.PROFILE_LABELS): conditions in order, each with its 0.2 s windows
+PROF_CONDS = [("stim L", "stim", 2), ("stim R", "stim", 2), ("corr L", "move", 4), ("corr R", "move", 4),
+              ("error", "move", 4), ("correct", "fb", 2), ("error", "fb", 2)]
+BLOCK_COL = {"stim": "C2", "move": "C1", "fb": "C4"}
+BLOCK_NAME = {"stim": "stimulus", "move": "movement", "fb": "feedback", "all": "whole profile"}
+WIN_T = {"stim": ["0", ".2"], "move": ["-.4", "-.2", "0", ".2"], "fb": ["0", ".2"]}
+PROF_XLAB = [t for _, blk, _ in PROF_CONDS for t in WIN_T[blk]]
+
+
+def profile_axis(a, labels=True, fs=4.5, top=1.0):
+    """Block shading, condition separators and labels for an x axis over the 20 values."""
+    x0 = 0
+    for name, blk, n in PROF_CONDS:
+        a.axvspan(x0 - 0.5, x0 + n - 0.5, color=BLOCK_COL[blk], alpha=0.08, lw=0)
+        if x0:
+            a.axvline(x0 - 0.5, color="0.75", lw=0.3)
+        if labels:
+            a.text(x0 + n / 2 - 0.5, top, name, transform=a.get_xaxis_transform(), ha="center", va="top",
+                   fontsize=fs, color=BLOCK_COL[blk])
+        x0 += n
+    a.set_xticks(np.arange(20)), a.set_xticklabels(PROF_XLAB, rotation=90, fontsize=4)
+    a.set_xlim(-0.5, 19.5)
+
+
+def si_figure(pairs, feats, ex):
+    with plt.rc_context(NATURE_RC):
+        return _si_figure(pairs, feats, ex)
+
+
+def _si_figure(pairs, feats, ex):
+    """Unpacking the response profile: construction, example population,
+    per-feature reliability, reliable neurons only, trial-matched profile."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Rectangle
+    fig = plt.figure(figsize=(NATURE_DOUBLE_IN, 6.6), constrained_layout=True)
+    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 1.25, 1])
+    r1 = gs[0].subgridspec(1, 2, width_ratios=[1, 1.5])
+    r2 = gs[1].subgridspec(1, 6, width_ratios=[1, 1, 1, 1, 1, 0.07])
+    r3 = gs[2].subgridspec(1, 4, width_ratios=[1.5, 1, 1, 1])
+    letters_ax = []
+
+    # a construction of the profile (schematic)
+    a = fig.add_subplot(r1[0])
+    letters_ax.append(a)
+    a.set_xlim(-0.6, 1.3), a.set_ylim(-0.5, 3.4)
+    rows = [("stimulus onset: stim L, stim R (all trials)", "stim", [0, 0.2]),
+            ("first movement: correct L, correct R, error", "move", [-0.4, -0.2, 0, 0.2]),
+            ("feedback: correct, error", "fb", [0, 0.2])]
+    for k, (ev, blk, wins) in enumerate(rows):
+        y = 2.6 - 1.1 * k
+        a.plot([-0.5, 1.2], [y, y], color="0.7", lw=0.5)
+        a.plot([0, 0], [y - 0.35, y + 0.2], color="k", lw=0.8)
+        a.text(-0.55, y + 0.3, ev, fontsize=5, ha="left", va="bottom")
+        for i, t0 in enumerate(wins):
+            a.add_patch(Rectangle((t0, y - 0.25), 0.2, 0.2, color=BLOCK_COL[blk], alpha=(0.75, 0.4)[i % 2],
+                                  lw=0))
+        a.text(0, y - 0.4, "0", fontsize=4.5, ha="center", va="top")
+    a.text(1.25, -0.45, "time from event (s)", fontsize=5, ha="right", va="bottom")
+    a.set_axis_off()
+    a.set_title("0.2 s windows: 2x2 + 4x3 + 2x2 = 20 values\n(mean over trials; even and odd trials separately)")
+
+    # b example neuron profile
+    prof, days = ex["prof"], ex["days"]                 # (sessions, 2, N, 20)
+    Ps = (prof - prof.mean(-1, keepdims=True)) / (prof.std(-1, keepdims=True) + 1e-12)
+    rx = np.stack([0.5 * (_rowcorr_np(Ps[0, 0], Ps[k, 1]) + _rowcorr_np(Ps[0, 1], Ps[k, 0]))
+                   for k in range(1, len(days))])       # (later, N)
+    rw0 = _rowcorr_np(Ps[0, 0], Ps[0, 1])
+    stab = rx.mean(0)
+    order = np.argsort(-stab)
+    # matrices: stability thirds (top = most stable), within each third sorted by
+    # the feature of the day-0 peak (even trials, display order)
+    third = np.array_split(order, 3)
+    peak = np.argmax(prof[0, 0], 1)
+    mat_order = np.concatenate([t[np.argsort(peak[t], kind="stable")] for t in third])
+    a = fig.add_subplot(r1[1])
+    letters_ax.append(a)
+    i = order[int(0.05 * len(order))]
+    x = np.arange(20)
+    profile_axis(a, fs=5)
+    a.plot(x, prof[0, 0, i], color="k", lw=1, ls=":", label="day 0 even")
+    a.plot(x, prof[0, 1, i], color="k", lw=1, label="day 0 odd")
+    for k, cc in zip(range(1, len(days)), ["C0", "C9", "C3"]):
+        a.plot(x, prof[k, 1, i], color=cc, lw=0.8, label=f"day {days[k]} odd")
+    a.set(ylabel="mean deconvolved activity",
+          title=f"example neuron ({ex['subject']} {str(ex['uid'][i])[:8]}): $r_w$={rw0[i]:.2f}, "
+                f"mean $r_x$={rx.mean(0)[i]:.2f}")
+    a.legend(frameon=False, fontsize=4.5, ncol=5, loc="upper center", bbox_to_anchor=(0.5, 0.93))
+    a.set_ylim(top=a.get_ylim()[1] * 1.3)
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    # c population matrices (shape-normalised, sorted by mean r_x)
+    mats = [(Ps[0, 0], "day 0, even"), (Ps[0, 1], "day 0, odd")] + \
+           [(Ps[k, 1], f"day {days[k]}, odd") for k in range(1, len(days))]
+    for k, (M, t) in enumerate(mats):
+        a = fig.add_subplot(r2[k])
+        if k == 0:
+            letters_ax.append(a)
+        im = a.imshow(M[mat_order], aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5,
+                      interpolation="nearest")
+        for c in (3.5, 15.5):
+            a.axvline(c, color="k", lw=0.5)
+        for yb in np.cumsum([len(tt) for tt in third])[:-1]:
+            a.axhline(yb - 0.5, color="k", lw=0.8)
+        a.set_xticks([1.5, 9.5, 17.5]), a.set_xticklabels(["stim", "move", "fb"])
+        a.set_title(t)
+        if k == 0:
+            a.set_ylabel(f"{len(order)} reliable neurons")
+            cen = np.cumsum([0] + [len(t) for t in third])
+            a.set_yticks(0.5 * (cen[:-1] + cen[1:]) - 0.5)
+            a.set_yticklabels([f"most stable\n($r_x$ {np.median(stab[third[0]]):.2f})",
+                               f"middle\n({np.median(stab[third[1]]):.2f})",
+                               f"least stable\n({np.median(stab[third[2]]):.2f})"], rotation=90, va="center")
+        else:
+            a.set_yticks([])
+    cb = fig.colorbar(im, cax=fig.add_subplot(r2[-1]), ticks=[-2, 0, 2])
+    cb.set_label("activity (z over the 20 values)")
+    cb.outline.set_linewidth(0.5)
+
+    # d per-feature reliability (reliable neurons, original profile)
+    fw, fx, fdt, fsub = feats["fw"], feats["fx"], feats["dt"], feats["subject"]
+    a = fig.add_subplot(r3[0])
+    letters_ax.append(a)
+
+    def mouse_mean(v, sel):
+        return pd.DataFrame(v[sel]).groupby(fsub[sel]).mean().mean(0).values
+    w = mouse_mean(fw, np.ones(len(fdt), bool))
+    profile_axis(a)
+    a.plot(x, w, color="k", label="same day, even vs odd", **BASE)
+    for sel, cc, lab in ((fdt <= 2, TCOL["1-2 days"], "1-2 days"), (fdt > 14, TCOL[">14 days"], ">14 days")):
+        a.plot(x, mouse_mean(fx, sel), "-o", color=cc, ms=1.8, lw=0.8, label=lab)
+    a.axhline(0, **CHANCE)
+    a.set(ylabel="correlation across neurons", title="reliability of each value",
+          ylim=(0, 0.85))
+    a.legend(frameon=False, fontsize=4.5, loc="lower left", ncol=3)
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    # e, f Fig. 1a, b for reliable neurons; g trial-matched profile
+    p = pairs.assign(dtbin=pd.cut(pairs.dt, BINS, labels=BIN_LAB))
+    xb = np.arange(len(BIN_LAB))
+
+    def by_bin(q, col):
+        t = q.groupby(["subject", "dtbin"], observed=True)[col].mean().unstack(0).reindex(BIN_LAB)
+        return t.mean(axis=1), t.std(axis=1) / np.sqrt(t.notna().sum(axis=1))
+    q = p[(p.variant == "orig") & (p.group == "reliable")]
+    a = fig.add_subplot(r3[1])
+    letters_ax.append(a)
+    a.plot(xb, by_bin(q, "rw")[0], color="k", label="same day, even vs odd", **BASE)
+    m, e = by_bin(q, "rx")
+    a.errorbar(xb, m, e, color="k", marker="o", ms=2.5, lw=1.4, capsize=0, label="other day, same neuron")
+    a.plot(xb, by_bin(q, "rnn")[0], "--", color="k", lw=1, label="other day, nearest neuron")
+    a.plot(xb, by_bin(q, "r0")[0], label="other day, random neuron", **CHANCE)
+    a.set(xticks=xb, xticklabels=BIN_LAB, xlabel="days apart", ylabel="profile correlation",
+          ylim=(0, 0.85), title="reliable neurons: profile")
+    a.legend(frameon=False, fontsize=4.5, loc="upper right")
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    a = fig.add_subplot(r3[2])
+    letters_ax.append(a)
+    for g, ls, mfc in (("reliable", "-", "k"), ("all", "-", "white"), ("unreliable", "--", "white")):
+        m, e = by_bin(p[(p.variant == "orig") & (p.group == g)], "stability")
+        a.errorbar(xb, m, e, color="k", ls=ls, marker="o", mfc=mfc, ms=2.5, lw=1, capsize=0,
+                   label={"all": "all neurons", "reliable": f"reliable ($\\geq${REL_HI_TXT})",
+                          "unreliable": f"unreliable (<{REL_HI_TXT})"}[g])
+    a.axhline(1, color="0.6", **BASE), a.axhline(0, **CHANCE)
+    a.set(xticks=xb, xticklabels=BIN_LAB, xlabel="days apart", ylabel="stability index", ylim=(-0.05, 1.1),
+          title="stability by reliability")
+    a.legend(frameon=False, fontsize=4.5, loc="lower left")
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    a = fig.add_subplot(r3[3])
+    letters_ax.append(a)
+    for v, cc, lab in (("orig", "k", "20 values (as Fig. 1)"), ("noerr", "C0", "without error-trial values")):
+        m, e = by_bin(p[(p.variant == v) & (p.group == "reliable")], "stability")
+        a.errorbar(xb, m, e, color=cc, marker="o", ms=2.5, lw=1, capsize=0, label=lab)
+    a.axhline(1, color="0.6", **BASE), a.axhline(0, **CHANCE)
+    a.set(xticks=xb, xticklabels=BIN_LAB, xlabel="days apart", ylabel="stability index", ylim=(-0.05, 1.1),
+          title="without error trials (reliable)")
+    a.legend(frameon=False, fontsize=4.5, loc="lower left")
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    panel_letters(fig, letters_ax)
+    fig.savefig(OUT / "si_profiles.pdf", dpi=300)
+    fig.savefig(OUT / "si_profiles.png", dpi=150)
+    plt.close(fig)
+    return order, rx, rw0
+
+
+REL_HI_TXT = "0.5"
+
+
+def _rowcorr_np(A, B):
+    A = A - A.mean(1, keepdims=True)
+    B = B - B.mean(1, keepdims=True)
+    return (A * B).sum(1) / np.sqrt((A * A).sum(1) * (B * B).sum(1) + 1e-12)
+
+
+GROUP_NAME = {"core": "all core", "stim": "stimulus-tuned", "choice": "choice-tuned",
+              "move": "movement-responsive", "outcome": "outcome-tuned", "untuned": "none of these"}
+GROUP_COL = {"core": "k", "stim": "C2", "choice": "C1", "move": "#8c564b", "outcome": "C4", "untuned": "0.6"}
+OWN_BLOCK = {"stim": "stim", "choice": "move", "move": "move", "outcome": "fb"}
+FINE_BINS = [0, 1, 2, 4, 7, 14, 21, 30, 1000]
+FINE_LAB = ["1", "2", "3-4", "5-7", "8-14", "15-21", "22-30", ">30"]
+
+
+def tuning_rates(tp):
+    """Per mouse, group and block: Theil-Sen fit of the per-pair stability index
+    against days apart -> index at 1 day and slope per 10 days (mice spanning
+    >= 10 days with >= 5 pairs)."""
+    from scipy.stats import theilslopes
+    out = []
+    for (s, g, b), q in tp.groupby(["subject", "group", "block"]):
+        q = q[np.isfinite(q.stability)]
+        if len(q) < 5 or q.dt.max() < 10:
+            continue
+        sl, ic, _, _ = theilslopes(q.stability.clip(-1, 2), q.dt)
+        out.append(dict(subject=s, group=g, block=b, at1=ic + sl, slope10=10 * sl, n_pairs=len(q)))
+    return pd.DataFrame(out)
+
+
+def tuning_figure(tp, el, sizes, ns):
+    with plt.rc_context(NATURE_RC):
+        return _tuning_figure(tp, el, sizes, ns)
+
+
+def _tuning_figure(tp, el, sizes, ns):
+    """Drift of each part of the profile in core neurons, by tuning group."""
+    from matplotlib.lines import Line2D
+    fig = plt.figure(figsize=(NATURE_DOUBLE_IN, 6.4), constrained_layout=True)
+    gs = fig.add_gridspec(3, 1, height_ratios=[1, 1, 1.1])
+    r1 = gs[0].subgridspec(1, 3, width_ratios=[0.8, 2.2, 1])
+    r2 = gs[1].subgridspec(1, 4)
+    r3 = gs[2].subgridspec(1, 3, width_ratios=[1.6, 1, 1])
+    letters_ax = []
+    groups = ["stim", "choice", "move", "outcome"]
+    mice = sorted(tp.subject.unique())
+    mcol = dict(zip(sorted(sizes.subject), MOUSE_COL))
+
+    # a group sizes, fraction of core neurons
+    a = fig.add_subplot(r1[0])
+    letters_ax.append(a)
+    for k, g in enumerate(groups):
+        f = sizes[g] / sizes.core
+        a.bar(k, f.mean(), 0.7, color=GROUP_COL[g], alpha=0.5, lw=0)
+        a.scatter(k + np.linspace(-0.2, 0.2, len(f)), f, s=3, c=[mcol[s] for s in sizes.subject], lw=0, zorder=3)
+    a.set_xticks(range(4)), a.set_xticklabels(["stim.", "choice", "move.", "outc."])
+    a.set(ylabel="fraction of core neurons", ylim=(0, 1),
+          title=f"core: {sizes.core.sum():,} of {sizes.tracked.sum():,} tracked")
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    # b mean shape-normalised profile per group (members on all sessions)
+    a = fig.add_subplot(r1[1])
+    letters_ax.append(a)
+    profile_axis(a, fs=5)
+    pc = [f"p{k}" for k in range(20)]
+    for g in groups + ["untuned"]:
+        q = ns[ns["g_" + g]]
+        m = q.groupby("subject")[pc].mean().mean(0).values
+        a.plot(np.arange(20), m, "-o", color=GROUP_COL[g], ms=1.5, lw=0.9, label=GROUP_NAME[g])
+    a.axhline(0, **CHANCE)
+    a.set(ylabel="activity (z over the 20 values)", title="mean profile of each group (core neurons)")
+    a.set_ylim(top=a.get_ylim()[1] * 1.25)
+    a.legend(frameon=False, fontsize=4.5, ncol=5, loc="upper center", bbox_to_anchor=(0.5, 0.93))
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    # c overlap of groups (fraction of row group also in column group)
+    a = fig.add_subplot(r1[2])
+    letters_ax.append(a)
+    core = ns.drop_duplicates(["subject", "uid"])
+    M = np.array([[(core["g_" + r] & core["g_" + c]).sum() / max(core["g_" + r].sum(), 1) for c in groups]
+                  for r in groups])
+    im = a.imshow(M, vmin=0, vmax=1, cmap="Greys")
+    for i in range(4):
+        for j in range(4):
+            a.text(j, i, f"{M[i, j]:.2f}", ha="center", va="center", fontsize=4.5,
+                   color="w" if M[i, j] > 0.5 else "k")
+    short = ["stim", "choice", "move", "outc."]
+    a.set_xticks(range(4)), a.set_xticklabels(short), a.set_yticks(range(4)), a.set_yticklabels(short)
+    a.set_title("overlap: fraction of row\ngroup also in column group")
+
+    # d-g block stability index vs days apart, one panel per group
+    p = tp.assign(dtbin=pd.cut(tp.dt, FINE_BINS, labels=FINE_LAB))
+    xmid = p.groupby("dtbin", observed=True).dt.median().reindex(FINE_LAB).values
+
+    def index_by_bin(q):
+        """Stability index from mouse x bin means of r_w, r_x, r_0; mean and s.e.m. over mice."""
+        t = q.groupby(["subject", "dtbin"], observed=True)[["rw", "rx", "r0"]].mean()
+        t = ((t.rx - t.r0) / (t.rw - t.r0)).unstack(0).reindex(FINE_LAB)
+        ok = t.notna().sum(axis=1) >= 3
+        return t.mean(axis=1).where(ok), (t.std(axis=1) / np.sqrt(t.notna().sum(axis=1))).where(ok)
+    for k, g in enumerate(groups):
+        a = fig.add_subplot(r2[k])
+        letters_ax.append(a)
+        for blk in ("all", "stim", "move", "fb"):
+            m, e = index_by_bin(p[(p.group == g) & (p.block == blk)])
+            own = blk == OWN_BLOCK[g]
+            a.errorbar(xmid, m, e, color=BLOCK_COL.get(blk, "k"), marker="o", ms=2 if own else 1.5,
+                       lw=1.4 if own else 0.7, capsize=0, label=BLOCK_NAME[blk])
+        a.axhline(1, color="0.6", **BASE), a.axhline(0, **CHANCE)
+        a.set(xscale="log", xlabel="days apart", ylim=(-0.1, 1.15),
+              title=f"{GROUP_NAME[g]} (n≈{int(p[(p.group == g) & (p.block == 'all')].n.median())}/pair)")
+        a.set_xticks([1, 3, 10, 30]), a.set_xticklabels(["1", "3", "10", "30"])
+        a.xaxis.set_minor_locator(plt.NullLocator())
+        a.yaxis.set_major_locator(MaxNLocator(3))
+        if k == 0:
+            a.set_ylabel("block stability index")
+            a.legend(frameon=False, fontsize=4.5, loc="lower left")
+
+    # h element retention (r_x / r_w across neurons) per group, > 7 days
+    a = fig.add_subplot(r3[0])
+    letters_ax.append(a)
+    fw, fx, fdt, fsub, fg = el["fw"], el["fx"], el["dt"], el["subject"], el["group"]
+    for g in ["core"] + groups:
+        sel = (fg == g) & (fdt > 7)
+        w = pd.DataFrame(fw[sel]).groupby(fsub[sel]).mean()
+        x = pd.DataFrame(fx[sel]).groupby(fsub[sel]).mean()
+        a.plot(np.arange(20), (x / w).mean(0).values, "-o", color=GROUP_COL[g], ms=1.5,
+               lw=1.2 if g == "core" else 0.8, label=GROUP_NAME[g])
+    profile_axis(a)
+    a.axhline(1, color="0.6", **BASE), a.axhline(0, **CHANCE)
+    a.set(ylabel="across-day / within-day\ncorrelation across neurons", ylim=(0, 1.15),
+          title="what is kept of each value, >7 days apart")
+    a.legend(frameon=False, fontsize=4.5, ncol=3, loc="lower left")
+    a.yaxis.set_major_locator(MaxNLocator(3))
+
+    # i, j index at 1 day and slope per 10 days, own block of each group vs the others
+    R = tuning_rates(tp)
+    for col, ttl, ylim, kk in (("at1", "fit at 1 day apart", (0, 1.15), 0),
+                               ("slope10", "drift per 10 days", None, 1)):
+        a = fig.add_subplot(r3[1 + kk])
+        letters_ax.append(a)
+        for i, g in enumerate(groups):
+            for j, blk in enumerate(("stim", "move", "fb")):
+                v = R[(R.group == g) & (R.block == blk)].set_index("subject")[col]
+                xx = i + (j - 1) * 0.25
+                own = blk == OWN_BLOCK[g]
+                a.bar(xx, v.mean(), 0.22, color=BLOCK_COL[blk], alpha=0.75 if own else 0.3, lw=0)
+                a.scatter(np.full(len(v), xx), v, s=2, c=[mcol[s] for s in v.index], lw=0, zorder=3)
+        a.axhline(0, **CHANCE)
+        if col == "at1":
+            a.axhline(1, color="0.6", **BASE)
+        a.set_xticks(range(4)), a.set_xticklabels(short)
+        a.set(title=ttl, ylabel="block stability index" if kk == 0 else "change in index / 10 days",
+              **({"ylim": ylim} if ylim else {}))
+        a.yaxis.set_major_locator(MaxNLocator(3))
+    a.legend([Line2D([], [], color=BLOCK_COL[b], lw=4, alpha=0.6) for b in ("stim", "move", "fb")],
+             [BLOCK_NAME[b] for b in ("stim", "move", "fb")], frameon=False, fontsize=4.5, loc="upper left",
+             ncol=3)
+
+    panel_letters(fig, letters_ax, "abcdefghij")
+    fig.savefig(OUT / "tuning_drift.pdf", dpi=300)
+    fig.savefig(OUT / "tuning_drift.png", dpi=150)
+    plt.close(fig)
+    return R
+
+
+def tuning_inputs():
+    """Pair table, element table, group sizes and per-neuron group membership
+    (membership judged on all sessions of the neuron, for display only)."""
+    sys.path.insert(0, str(OUT.parent))
+    from tuning import other_session_labels
+    tp = pd.read_csv(OUT / "tuning_pairs.csv")
+    el = np.load(OUT / "tuning_elements.npz")
+    sizes = pd.read_csv(OUT / "tuning_groups.csv")
+    tab = pd.read_parquet(OUT / "tuning_neuron_sessions.parquet")
+    parts = []
+    for s, t in tab.groupby("subject"):
+        lab = other_session_labels(t, [])
+        lab = lab[lab.core]
+        q = t[t.uid.isin(lab.index)].copy()
+        for g in ("stim", "choice", "move", "outcome"):
+            q["g_" + g] = q.uid.map(lab[g]).astype(bool)
+        q["g_untuned"] = ~q[[f"g_{g}" for g in ("stim", "choice", "move", "outcome")]].any(axis=1)
+        parts.append(q)
+    return tp, el, sizes, pd.concat(parts, ignore_index=True)
+
+
 def main():
     qc = pd.read_parquet(OUT / "qc_positions.parquet")
     sess = pd.read_csv(OUT / "sessions.csv")
@@ -534,6 +911,12 @@ def main():
         drift_figure(pd.read_parquet(OUT / "decoder_drift.parquet"))
     if (OUT / "region_pairs.csv").exists():
         region_figure(pd.read_csv(OUT / "region_pairs.csv"), pd.read_parquet(OUT / "region_positions.parquet"))
+    if (OUT / "si_pairs.csv").exists():
+        si_figure(pd.read_csv(OUT / "si_pairs.csv"), np.load(OUT / "si_features.npz"),
+                  np.load(OUT / "si_example.npz"))
+    if (OUT / "tuning_pairs.csv").exists():
+        R = tuning_figure(*tuning_inputs())
+        R.to_csv(OUT / "tuning_rates.csv", index=False)
 
 
 if __name__ == "__main__":

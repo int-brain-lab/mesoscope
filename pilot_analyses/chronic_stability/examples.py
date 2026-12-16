@@ -33,8 +33,8 @@ LOSING = ["b81244f9", "0ce07373"]
 N_COLS = 8
 T_GRID = np.arange(-0.5, 1.0 + 1e-9, 0.05)
 CROP = 14   # half-width of the footprint crop (px)
-WIN = ["stim", "pre-move", "feedback"] + [f"m{t:+.1f}" for t in np.arange(-0.2, 1.0, 0.2)]
-TYPES = ["rew. L", "rew. R", "unrew."]
+sys.path.insert(0, str(HERE))
+from stability import PROFILE_LABELS, profile20, trial_types, windows20  # noqa: E402
 plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "font.size": 7,
                      "pdf.fonttype": 42})
 
@@ -123,18 +123,22 @@ def _session_file(s):
     return OUT / "sessions" / SUBJECT / f"{s}.npz"
 
 
+def _windows(s):
+    return np.load(OUT / "sessions20" / SUBJECT / f"{s}.npz")
+
+
 def _profile(s, row):
-    """Even/odd 27-value profile of one row of a session file (as stability.py)."""
-    z = np.load(_session_file(s))
-    X, ch, rw = z["X"][row], z["choice"], z["reward"]
-    odd = np.arange(len(ch)) % 2 == 1
-    types = [(ch == -1) & (rw == 1), (ch == 1) & (rw == 1), rw == 0]
-    return np.stack([np.concatenate([X[t & h].mean(0) for t in types]) for h in (~odd, odd)])
+    """Even/odd 20-value profile of one row of a session file (as stability.py)."""
+    z = _windows(s)
+    W = windows20(z["B"][row:row + 1])
+    T = trial_types(z["stim_left"], z["reward"])
+    odd = np.arange(len(z["choice"])) % 2 == 1
+    return np.stack([profile20(W, T, h)[0] for h in (~odd, odd)])
 
 
 def _dprime_halves(s, row, contra_left):
-    z = np.load(_session_file(s))
-    x = z["X"][row, :, 0]
+    z = _windows(s)
+    x = windows20(z["B"][row:row + 1])[0, :, 0]                  # stimulus 0-0.2 s, as stability.py
     contra = (z["stim_left"] == 1) == contra_left
     odd = np.arange(len(x)) % 2 == 1
     return [(x[h & contra].mean() - x[h & ~contra].mean())
@@ -254,7 +258,7 @@ def metric_figure(uids=(STABLE[1], LOSING[0]), fname="examples_metrics"):
             a = axes[k, j]
             a.plot(Pa[0], "k-", lw=1, label=f"even trials, day {ra.day}")
             a.plot(B, "-", color=c, lw=1, label=lab)
-            for x in (9, 18):
+            for x in (4, 16):
                 a.axvline(x - 0.5, color="grey", lw=0.5)
             a.set_title(f"{u}  {'r_w' if j == 0 else 'r_x'} = {np.corrcoef(Pa[0], B)[0, 1]:.2f}",
                         fontsize=7)
@@ -263,10 +267,8 @@ def metric_figure(uids=(STABLE[1], LOSING[0]), fname="examples_metrics"):
             if j == 0:
                 a.set_ylabel("deconvolved activity")
     for a in axes[-1]:
-        a.set_xticks(np.arange(27))
-        a.set_xticklabels(WIN * 3, rotation=90, fontsize=5)
-        for i, tl in enumerate(TYPES):
-            a.text(4 + 9 * i, -0.42, tl, transform=a.get_xaxis_transform(), ha="center", fontsize=6)
+        a.set_xticks(np.arange(20))
+        a.set_xticklabels(PROFILE_LABELS, rotation=90, fontsize=5)
     fig.savefig(OUT / f"{fname}.pdf", bbox_inches="tight")
     fig.savefig(OUT / f"{fname}.png", dpi=150, bbox_inches="tight")
     plt.close(fig)

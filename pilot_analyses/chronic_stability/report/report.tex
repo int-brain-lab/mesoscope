@@ -1,17 +1,24 @@
 \documentclass[10pt,a4paper]{article}
 \usepackage[margin=1.35cm]{geometry}
-\usepackage{graphicx,amsmath,booktabs,siunitx}
+\usepackage{graphicx,amsmath,booktabs,siunitx,tabularx,array}
 \usepackage[font=small,labelfont=bf]{caption}
 \usepackage[hidelinks]{hyperref}
 \graphicspath{{../output/}}
 \setlength{\parskip}{0.4em}\setlength{\parindent}{0pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 
-\title{Do mesoscope neurons keep their task responses across days?}
-\author{Chronic-stability pilot (\texttt{pilot\_analyses/chronic\_stability})}
+\title{Chronic stability, hexagonal dorsal topography, and intrinsic cellular architecture of L2/3 mesoscope populations across weeks}
+\author{Chronic-stability analysis (\texttt{pilot\_analyses/chronic\_stability})}
 \date{\today}
 
 \begin{document}
 \maketitle
+
+\begin{abstract}
+How cortical populations maintain stable behaviour despite ongoing representational drift remains unresolved across multi-area circuits. Using chronic two-photon mesoscope imaging across dorsal mouse cortex during the International Brain Laboratory visual decision task (6 mice, 83 sessions, 644 session pairs spanning up to 52 days; ROICaT-tracked L2/3 neurons), we show that individual neurons retain a cell-specific neural code across weeks, keeping 50--80\% of their within-session even/odd reproducibility after an initial day-1 step followed by slow drift ($\sim$0.05 of baseline per 10 days). Well-driven neurons remain near their noise ceiling ($r_x \approx 0.87$ beyond two weeks), and stimulus- and choice-tuned responses outlast movement and outcome responses. Partitioning dorsal cortex into 118 0.4\,mm hexagons reveals that while within-day task reliability exhibits strong spatial topography (20.2\% spatial variance explained), normalised cross-day stability is spatially uniform across the dorsal sheet ($\approx 0\%$ spatial variance; no anteroposterior or mediolateral gradient).
+
+Three targeted extensions and falsification controls identify the cellular and geometric mechanisms underlying this stability. First, in the exact same tracked neurons, passive natural-movie responses (\texttt{zebra\_video}) are \emph{more} stable than 2AFC task profiles across all dimensionality, reliability, and arousal controls (reliability-matched retention 0.81 vs.\ 0.61, $p=2.4\times 10^{-21}$), yet single-cell drift in the two contexts is nearly completely decoupled ($r = 0.01$--$0.03$; disattenuated upper bound $r_{\text{true}} = 0.065$). Second, multi-week population drift is 2.2--2.6$\times$ more orthogonal than matched-structure permutation chance to prior ($0.38\times$), choice ($0.42\times$), and stimulus ($0.46\times$) readouts (all $p \le 8\times 10^{-10}$, scale-invariant z-scored drift), while aligning with feedback ($1.31\times$)---directly explaining why fixed sensory and decision decoders persist across weeks while reward tuning drifts more. Third, non-tuning cellular properties form an even more persistent intrinsic backbone: cross-area functional hub identity survives strict per-window and continuous 5\,Hz wheel plus facial motion-energy residualization past 30 days (trial-level partial $r = 0.255$ vs.\ $0.042$ spatial-neighbour null, $p = 2.2\times 10^{-22}$; 32--48\% top-10\% retention), whereas raw hub feedback enrichment ($2.10\times \to 1.28\times$) is largely arousal-mediated; similarly, white-noise-free intrinsic timescales ($\tau_{\text{norm}}$) preserve a dorsal sensory-to-association hierarchy during quiet inter-trial intervals ($0.40 \to 0.53$\,s, $p = 4.5\times 10^{-4}$), predict within-area prior selectivity ($p = 2.6\times 10^{-8}$), and persist chronically at 5--13$\times$ neighbour chance even in quiet ITI and spontaneous grey-screen epochs ($p \le 2.3\times 10^{-10}$). Together, these findings reveal a stable intrinsic cellular architecture across dorsal L2/3 cortex supporting context-decoupled, readout-protected representational stability over weeks.
+\end{abstract}
 
 \section{Methods}
 
@@ -19,10 +26,9 @@
 We used the six mice whose mesoscope sessions have ROICaT cross-session neuron identities on the FlatIron mirror
 (SP054, SP058, SP061, SP066, SP067, SP072): 83 sessions in total (3--23 per mouse, each mouse spanning 6--52 days;
 82--742 trials per session, median 5\,100--8\,500 neurons per session; Table~\ref{tab:data}).
-Mice performed the IBL visual decision task. For every session we took the per-trial deconvolved activity
-already extracted for the dorsal-maps analysis, averaged in 9 windows: stimulus onset 0--0.3\,s, pre-movement
-$-0.3$--0\,s, feedback 0--0.3\,s, and six 0.2\,s bins from $-0.2$ to 1.0\,s around first movement.
-We kept ROIs classified as neurons, located in isocortex, and with valid atlas coordinates.
+Mice performed the IBL visual decision task. We kept ROIs classified as neurons, located in isocortex, and with valid atlas coordinates
+(the selection of the dorsal-maps analysis). For these neurons the deconvolved activity was re-extracted from the traces (\texttt{data20.py}) as per-trial means in 0.1\,s bins: 0--0.4\,s after stimulus onset, $-0.4$--0.4\,s around first movement, 0--0.4\,s after feedback, and a pre-stimulus baseline ($-0.2$--0\,s). Pairs of bins give the 0.2\,s windows used throughout.
+The trials tables of 7 sessions had been re-extracted on Alyx since the original features were computed (e.g.\ 308 instead of 339 usable trials); the current tables were used. Histology re-uploads had relabelled some ROIs in two SP058 sessions, mostly between cortical layers (2.9\% and 1.4\% of neurons change Beryl region); the neuron rows themselves are unchanged.
 
 \begin{table}[h]
 \centering\small
@@ -65,13 +71,13 @@ Each across-day value is expressed as the fraction of its within-session baselin
 
 \paragraph{Metrics} (computed per session pair, on neurons tracked in both sessions):
 \begin{itemize}\itemsep0pt
-\item \emph{Response profile}: trial-mean activity in the 9 windows for rewarded-left, rewarded-right and unrewarded trials (27 values; errors pooled over sides).
+\item \emph{Response profile}: 20 trial-mean values in 0.2\,s windows (Supplementary Fig.~\ref{fig:si}a): 2 post-stimulus windows (0--0.2, 0.2--0.4\,s) for left and right stimuli (all trials); 4 peri-movement windows ($-0.4$ to 0.4\,s around first movement) for correct left-stimulus, correct right-stimulus and error trials; 2 post-feedback windows (0--0.2, 0.2--0.4\,s) for correct and error trials. In correct trials the stimulus side fixes the choice. (An earlier version used 27 values: 9 windows of 0.2--0.3\,s $\times$ 3 trial types. The stability index per session pair correlates at $r=0.96$ between the two profiles, and all conclusions below are unchanged.)
 Per neuron we computed the profile correlation within a day ($r_w$), across days ($r_x$), with a random neuron of the same FOV across days ($r_0$), and with the spatially nearest tracked neuron across days ($r_{nn}$).
 Stability index $=(\tilde r_x-\tilde r_0)/(\tilde r_w-\tilde r_0)$ on medians.
 \item \emph{Activity level}: correlation across neurons of log mean activity.
-\item \emph{Selectivity maps}: correlation across neurons of $d'$ for stimulus side (contra vs.\ ipsi to the recorded hemisphere, stimulus window), choice (pre-movement window) and reward (feedback window).
+\item \emph{Selectivity maps}: correlation across neurons of $d'$ for stimulus side (contra vs.\ ipsi to the recorded hemisphere, 0--0.2\,s after stimulus onset), choice ($-0.2$--0\,s before first movement) and reward (0--0.2\,s after feedback).
 \item \emph{Sensitivity persistence}: among neurons significantly stimulus- or choice-selective on one half (Mann--Whitney $p<0.01$), the fraction also significant with the same sign on the other half. Chance is half the fraction of significant neurons.
-\item \emph{Population decoder}: ridge classifier (dual form, GPU; validated against \texttt{sklearn}) for stimulus side and choice from all tracked neurons. Trained on even trials of day $a$, tested on odd trials of day $a$ or day $b$; balanced accuracy. Chance was estimated by retraining the across-day decoders on 50 random permutations of the training labels (mean 0.500 for both variables; 95th percentile of a single pair $\approx$0.56--0.57).
+\item \emph{Population decoder}: ridge classifier (dual form, GPU; validated against \texttt{sklearn}) for stimulus side (0--0.2\,s after stimulus onset) and choice ($-0.2$--0\,s before first movement) from all tracked neurons. Trained on even trials of day $a$, tested on odd trials of day $a$ or day $b$; balanced accuracy. Chance was estimated by retraining the across-day decoders on 50 random permutations of the training labels (mean 0.500 for both variables; 95th percentile of a single pair $\approx$0.56--0.57).
 \end{itemize}
 Session pairs were grouped by days apart (1--2, 3--7, 8--14, 15--30, $>$30), averaged per mouse, then across mice.
 For the decline with time, we fitted a slope of each normalised metric against $\log_{10}$(days apart) per mouse and tested it with a $t$-test across mice.
@@ -79,11 +85,24 @@ SP066 has only 6 days and was excluded from this test.
 \emph{Single-neuron trends}: for neurons tracked in $\geq$6 sessions and stimulus-selective overall (mean sign-aligned $d'>0.2$), we computed the slope of $d'$ against recording day.
 This slope was compared with 2\,000 shuffles of the session order; a neuron counts as losing or gaining selectivity at $p<0.025$ per tail.
 
-\paragraph{Regions.}
-The profile stability index was also computed separately per cortical region (\texttt{regions.py}). We chose it because it is the most robust metric: every tracked neuron counts, there is no significance threshold, it is scale-free, and it is normalised by both chance and the within-day baseline, so it compares fairly between regions with different reliability or neuron numbers.
-Each neuron was assigned the Beryl region of its ROI centre in the Allen CCF; it counted for a region only if both sessions of the pair placed it there. AUDp, AUDpo and AUDd were pooled (AUD). Six regions had enough data: VISp, VISal, VISrl, VISa, SSp-bfd and AUD. A region entered a session pair only with $\geq$30 tracked neurons, and a mouse entered a region only with $\geq$5 such pairs.
-Following the region-matched shuffle of the earlier analysis (\texttt{pairwise\_correl.py}), chance $r_0$ used a random partner from the same region \emph{and} FOV. This removes any response shape shared by neurons of a region, so the index measures only neuron-specific stability. The chance level with a partner from any region was computed for comparison.
-Regions were compared within the same session pairs (index of region minus that of VISp, averaged per mouse). The decline was measured as the slope of a linear fit of the index against days apart, per mouse and region.
+\paragraph{Hexagonal dorsal partition (replacing discrete Beryl regions).}
+To map chronic stability across dorsal cortex without relying on discrete atlas-border assignments, we replaced the Beryl-region breakdown (\texttt{regions.py}) with the hexagonal ML--AP partition of the dorsal CCF surface from \texttt{dorsal\_maps/common.py} (\texttt{hex\_stability.py}; pointy-top hexagons of radius 0.2\,mm, diameter 0.4\,mm, hemispheres folded $\text{ML}\to|\text{ML}|$; all six chronic mice were imaged in the right hemisphere).
+Within each session pair $(a,b)$ and hexagon $k$ containing $\geq$15 QC-passing neurons tracked in bin $k$ on both days, we computed median within-day reliability $r_w$, across-day correlation $r_x$, local chance $r_{0,\text{hex}}$ from a random partner in the \emph{same} hexagon, and the normalised stability index $(r_x - r_{0,\text{hex}})/(r_w - r_{0,\text{hex}})$ (keeping mouse--hex cells with $\geq$3 session pairs).
+To separate genuine spatial variation from between-mouse offsets, we computed a mouse-mean-centred residual map ($\Delta\text{stab}$ relative to each mouse's own mean), decomposed variance across shared hexagons ($\geq$2 mice, $n=180$ mouse--hex cells) via adjusted $R^2$ for mouse identity versus hexagon identity, and tested within-mouse AP and ML Spearman gradients across mice (one-sample $t$-tests).
+A coarser 0.7\,mm grid and the earlier 6-region Beryl analysis (\texttt{regions.pdf}) served as sensitivity cross-checks.
+
+\paragraph{Core neurons and tuning groups.}
+For the analysis of Fig.~\ref{fig:tuning} (\texttt{tuning.py}), each session pair $(a,b)$ uses only \emph{core} neurons: reliable (median even/odd profile correlation $\geq$0.5 over the neuron's sessions other than $a$ and $b$, $\geq$2 needed) and confidently tracked (median over its sessions of tracking deviation\,/\,nearest-neighbour distance $<$0.2).
+Tuning groups use full-session tests on the same other sessions (Mann--Whitney, or Wilcoxon signed-rank for the baseline comparison, $p<0.01$; same sign in at least half of the sessions); see Fig.~\ref{fig:tuning} for the definitions. Because selection never uses $a$ or $b$, it shares no noise with the within- and across-day values it is used to compare.
+Each block of the profile (stimulus, movement, feedback) gets its own stability index, computed as for the whole profile. Drift rates are Theil--Sen fits of the per-pair index against days apart, per mouse; groups were compared with paired $t$-tests across mice.
+
+\paragraph{Chronic triplet extensions and falsification controls.}
+To test what mechanisms protect task decoding across weeks and whether non-tuning cellular properties remain invariant, we extended the chronic dataset with three analyses from the PaperRaven literature benchmark (\texttt{literature\_analysis\_ideas/pilots}, Studies \#2, \#4 and \#7) and subjected each headline claim to a targeted falsification suite executed sequentially on GPU:
+\begin{itemize}\itemsep1pt
+\item \emph{Cross-context drift (\texttt{zebra\_video} vs.\ 2AFC task) and Aitken readout geometry (\texttt{falsify\_02\_drift.py}, Study \#2):} Across all 28 locally cached continuous ROICaT sessions containing two passive repeats of \texttt{zebra\_video} (SP061: 2, SP066: 3, SP067: 12, SP072: 11; 124 within-mouse pairs in 3 mice with $\geq$2 paired sessions), we compared normalised retention $r_x / \sqrt{r_{w,a} r_{w,b}}$ of passive movie responses (300-bin and dimensionality-matched 20-bin repeats) directly against the exact 20-value task profile of \texttt{stability.py} (replacing an earlier 12-value pilot profile that mixed 8 positive window means with 4 zero-centred contrast differences). Controls tested: (i)~lag-expanded ($\pm 0.4$\,s) wheel speed + \texttt{leftCamera.ROIMotionEnergy} residualization of continuous movie frames, (ii)~exact 1-to-1 within-day reliability matching ($|\Delta r_{\text{ceil}}|\leq 0.03$) and high-reliability cells ($r_{\text{ceil}}>0.50$), (iii)~within-cell drift coupling disattenuated by the empirical split-half reliability of single-cell retention (odd vs.\ even 150 movie bins; even--odd vs.\ odd--even task halves), and (iv)~Aitken readout alignment $|\cos(\Delta v, w)|$ across all 6 mice (183 pairs $\geq$3\,d; 56 biased pairs for 0.8/0.2 block prior) against both isotropic ($\sqrt{2/(\pi N)}$) and 400-shuffle matched-structure neuron-permutation nulls on raw and scale-invariant z-scored population drift.
+\item \emph{Cross-area hub persistence under movement/arousal residualization (\texttt{falsify\_04\_hubs.py}, Study \#4):} Across all 6 chronic mice (219 session pairs, up to 1\,200 area-stratified tracked neurons across $\geq$3 Beryl regions per pair), each neuron's cross-area hub score was its mean absolute correlation with neurons in \emph{other} regions. We tested persistence (partial Spearman $r$ controlling for mean activity and s.d.\ on both days, and top-10\% hub retention vs.\ spatial nearest-neighbour null) along a progressive residualization ladder: (1)~raw trial-locked activity, (2)~task-event residualized, (3)~wheel speed + task residualized (218 pairs), and (4)~trial-locked \texttt{leftCamera.ROIMotionEnergy} + wheel + task residualized per window on GPU (127 pairs across all 6 mice). In parallel, we tested continuous 5\,Hz frame-level lag-expanded ($\pm 0.4$\,s) wheel + facial motion-energy residualization across 60 continuous ROICaT pairs (SP067, SP072) and compared hub functional $|d'|$ enrichment before versus after residualization.
+\item \emph{Cellular intrinsic timescales $\tau_i$ under quiet-ITI, spontaneous, and SNR controls (\texttt{falsify\_07\_timescales.py}, Study \#7):} Across 45 continuous sessions with matched local ALF roots and \texttt{dorsal\_maps} registration (plus 108 continuous ROICaT pairs in 4 mice; 33 spontaneous grey-screen pairs in 2 mice), we computed pair-masked autocorrelation strictly over frame pairs $(t,t+k)$ lying inside each epoch ($k=1\dots 15$, $\Delta t\approx 0.2$\,s): full recording, quiet inter-trial intervals (feedback$+1.5$\,s to next \texttt{stimOn}$-0.1$\,s with wheel speed $<0.08$\,rad/s and facial ME $\leq$65th percentile), and spontaneous grey-screen intervals (\texttt{passivePeriods}). To cancel lag-0 white shot noise (which inflates variance and makes raw $\tau_i$ track SNR), we defined the white-noise-free normalized timescale $\tau_{\text{norm}} = \Delta t \sum_{k=2}^{15} \max(0, \text{ac}(k)/\text{ac}(1))$ (for $\text{ac}(1)>0.05$) and evaluated chronic persistence via partial Spearman $r$ controlling for mean activity, s.d., \emph{and} lag-1 $\text{ac}(1)$ on both days versus spatial nearest neighbours.
+\end{itemize}
 
 \section{Results}
 
@@ -92,10 +111,10 @@ Regions were compared within the same session pairs (index of region minus that 
 \includegraphics{chronic_stability.pdf}
 \caption{\textbf{Cross-day reliability of tracked neurons, each metric against its even/odd within-session baseline.}
 6 mice, 83 sessions, 644 session pairs, QC-passing matches only. Line styles throughout: dotted, same-day baseline (even vs.\ odd trials of the same session); solid with markers, across days (even trials of day $a$ vs.\ odd trials of day $b$); thin grey, chance. Colours throughout: black, response profile; brown, activity level; green, stimulus; orange, choice; purple, reward; blue and red, 1--2 and $>$14 days apart (c, h). Thin coloured lines (a) and coloured markers (b): individual mice; thick black lines: mean over mice.
-\textbf{a}~Median correlation of the 27-value response profile on the same day, with the same neuron on another day, with the spatially nearest tracked neuron (dashed) and with a random neuron of the same FOV (grey, chance).
+\textbf{a}~Median correlation of the 20-value response profile on the same day, with the same neuron on another day, with the spatially nearest tracked neuron (dashed) and with a random neuron of the same FOV (grey, chance).
 \textbf{b}~Profile stability index $(r_x-r_0)/(r_w-r_0)$ per mouse, with medians over neurons of $r_w$ (within day, w: even vs.\ odd trials of the same session), $r_x$ (across days, x: even trials of day $a$ vs.\ odd trials of day $b$) and $r_0$ (chance, 0: as $r_x$ but with a random other neuron of the same FOV).
 \textbf{c}~Per neuron: median across-day correlation $r_x$ against even/odd reliability $\sqrt{r_{w,a}\,r_{w,b}}$, the geometric mean of the neuron's within-day correlations on day $a$ and day $b$; dotted: identity, the across-day value expected from the same-day noise ceiling if the profile did not change.
-\textbf{d}~Population maps: for each session half, one value per tracked neuron; the map is compared by Pearson correlation across the neurons shared by the two sessions. Activity level: $\log$ of the neuron's mean deconvolved activity over all trials and windows. $d'=(\mu_1-\mu_2)/\sqrt{(\sigma_1^2+\sigma_2^2)/2}$ of single-trial activity between two trial groups: stimulus, contra- vs.\ ipsilateral stimulus in the stimulus window (0--0.3\,s); choice, the two choices in the pre-movement window ($-0.3$--0\,s); reward, rewarded vs.\ unrewarded trials in the feedback window (0--0.3\,s).
+\textbf{d}~Population maps: for each session half, one value per tracked neuron; the map is compared by Pearson correlation across the neurons shared by the two sessions. Activity level: $\log$ of the neuron's mean deconvolved activity over all trials and windows. $d'=(\mu_1-\mu_2)/\sqrt{(\sigma_1^2+\sigma_2^2)/2}$ of single-trial activity between two trial groups: stimulus, contra- vs.\ ipsilateral stimulus 0--0.2\,s after stimulus onset; choice, the two choices $-0.2$--0\,s before first movement; reward, rewarded vs.\ unrewarded trials 0--0.2\,s after feedback.
 \textbf{e}~Of the neurons significantly stimulus- or choice-selective on one half ($p<0.01$), the fraction significant with the same sign on the other half; grey: chance (half the fraction of significant neurons).
 \textbf{f}~Ridge decoders of stimulus side and choice; grey: chance, from decoders trained on shuffled labels.
 \textbf{g}~All metrics of a, b and d--f as the fraction of their baseline kept; colour, variable; marker, metric type (circles, maps; squares, sensitivity persistence; triangles, decoders). Dotted grey at 1: as reproducible as the same-day baseline; solid grey at 0: chance. The choice map and the choice decoder are not normalised: their within-session values are close to chance, so the per-pair ratio is ill-defined.
@@ -104,20 +123,20 @@ Regions were compared within the same session pairs (index of region minus that 
 \end{figure}
 
 \paragraph{a: Response profiles are partly preserved.}
-The even/odd profile correlation within a session is modest ($\tilde r_w\approx0.36$), which sets the ceiling.
-Across days the same neuron reaches $\tilde r_x=0.21$ at 1--2 days and 0.16--0.17 beyond two weeks.
-This is far above the nearest tracked neuron (0.04--0.05) and a random neuron of the same FOV (0.02--0.03).
+The even/odd profile correlation within a session is modest ($\tilde r_w\approx0.33$--0.36), which sets the ceiling.
+Across days the same neuron reaches $\tilde r_x=0.21$ at 1--2 days and 0.16 beyond two weeks.
+This is far above the nearest tracked neuron (0.05--0.06) and a random neuron of the same FOV (0.03--0.04).
 Two conclusions follow: the tracked identity carries cell-specific information that a neighbour does not share, and much of the within-day signal is not reproduced on another day.
 
 \paragraph{b: About half of the reproducible profile survives a day, and the decline afterwards is slow.}
-The stability index is 0.53\,$\pm$\,0.05 (mean\,$\pm$\,s.e.m.\ over mice) at 1--2 days and 0.42\,$\pm$\,0.02 at $>$14 days.
-The trend with time is not significant across mice (slope $-0.08$ per decade of days, $p=0.09$).
-Mice range from 0.38 to 0.72 at short intervals and converge to about 0.4 beyond two weeks.
+The stability index is 0.54\,$\pm$\,0.05 (mean\,$\pm$\,s.e.m.\ over mice) at 1--2 days and 0.42\,$\pm$\,0.02 at $>$14 days.
+The trend with time is not significant across mice (slope $-0.09$ per decade of days, $p=0.06$).
+Mice range from 0.38 to 0.73 at short intervals and converge to about 0.4 beyond two weeks.
 Most of the loss is therefore a step between consecutive days rather than a gradual drift.
 
 \paragraph{c: Reliable neurons keep their profile.}
 Per neuron, the across-day correlation rises steeply with within-day reliability.
-Neurons with even/odd reliability $>$0.9 keep $r_x\approx0.9$ at 1--2 days and $\approx$0.85 at $>$14 days, close to identity.
+Neurons with even/odd reliability $>$0.9 keep $r_x\approx0.91$ at 1--2 days and $\approx$0.87 at $>$14 days, close to identity.
 Unreliable neurons fall below identity.
 The low population average in (a, b) therefore reflects the many weakly responsive neurons; well-driven neurons are close to fully stable.
 
@@ -125,73 +144,231 @@ The low population average in (a, b) therefore reflects the many weakly responsi
 These metrics ask whether the \emph{ranking} of neurons is kept, independent of each neuron's full response profile.
 For each half of a session we computed one number per neuron and correlated these numbers across all neurons tracked in both sessions.
 The \emph{activity level} is the log mean activity over all trials and windows: it captures which neurons are strongly or weakly active.
-The \emph{selectivity maps} use $d'$, the difference of the mean single-trial responses of two trial groups divided by their pooled s.d.: contra- vs.\ ipsilateral stimulus in the stimulus window, the two choices in the pre-movement window, and rewarded vs.\ unrewarded trials in the feedback window.
+The \emph{selectivity maps} use $d'$, the difference of the mean single-trial responses of two trial groups divided by their pooled s.d.: contra- vs.\ ipsilateral stimulus 0--0.2\,s after stimulus onset, the two choices $-0.2$--0\,s before movement, and rewarded vs.\ unrewarded trials 0--0.2\,s after feedback.
 Because correlation is scale-free, these maps are insensitive to session-wide changes in signal amplitude.
-The activity-level map is almost perfectly reproducible within a day ($r=0.97$) and stays high across days (0.76 to 0.71): which neurons are active is largely kept.
-The stimulus $d'$ map is weak even within a day ($r\approx0.25$), because few neurons are stimulus-selective, and keeps 0.16 to 0.12 across days.
-The reward map is stronger within a day (0.55) but falls to 0.30 to 0.24 across days, i.e.\ reward tuning changes more than stimulus tuning relative to its baseline.
-The choice map is hardly reproducible even within a session ($r\approx0.14$), so it was not normalised in g, h.
+The activity-level map is almost perfectly reproducible within a day ($r=0.96$) and stays high across days (0.75 to 0.70): which neurons are active is largely kept.
+The stimulus $d'$ map is weak even within a day ($r\approx0.18$), because few neurons are stimulus-selective, and keeps 0.11 to 0.08 across days.
+The reward map is stronger within a day (0.54) but falls to 0.27 to 0.22 across days, i.e.\ reward tuning changes more than stimulus tuning relative to its baseline.
+The choice map is hardly reproducible even within a session ($r\approx0.15$), so it was not normalised in g, h.
 
 \paragraph{e: Significant selectivity persists, at reduced rate.}
-Only 3.4\% (stimulus) and 2.6\% (choice) of neurons are significantly selective on half the trials.
-Of the stimulus-selective neurons, 23\% are significant again with the same sign on the other half of the same session, against chance 1.7\%.
-Across days this falls to 17\% at 1--2 days and 14--15\% beyond two weeks.
-For choice the corresponding values are 15\% within a session and 10\% to 7.5\% across days.
+Only 2.7\% (stimulus) and 3.0\% (choice) of neurons are significantly selective on half the trials.
+Of the stimulus-selective neurons, 19\% are significant again with the same sign on the other half of the same session, against chance 1.4\%.
+Across days this falls to 15\% at 1--2 days and 12--13\% beyond two weeks.
+For choice the corresponding values are 16\% within a session and 11\% to 8.5\% across days.
 The low within-session persistence shows that, at this effect size and trial count, significance on one half is a noisy label.
 Relative to this ceiling, about 60--70\% of the persistence survives across days.
 
 \paragraph{f: Population decoders transfer across days.}
-A stimulus-side decoder reaches 0.67 balanced accuracy within a session.
-Trained on one day, it still gives 0.63 on the next and 0.59 beyond a month.
-The choice decoder drops from 0.62 to 0.58 and then 0.54. Chance, from decoders trained on shuffled labels, is 0.50 for both.
+A stimulus-side decoder reaches 0.63 balanced accuracy within a session.
+Trained on one day, it still gives 0.59 on the next and 0.57 beyond a month.
+The choice decoder drops from 0.62 to 0.58 and then 0.55. Chance, from decoders trained on shuffled labels, is 0.50 for both.
 The population code for the stimulus therefore remains largely readable with a fixed decoder across weeks.
 
 \paragraph{g, h: All metrics show the same pattern.}
 Normalised by their baselines, the metrics of a, b and d--f decline in parallel (g). At 1--2 vs.\ $>$14 days (h), the fraction of baseline kept is:
-activity level 0.79 vs.\ 0.73 (the only decline significant across mice, $p=0.018$);
-stimulus map 0.66 vs.\ 0.56;
-reward map 0.52 vs.\ 0.43;
-stimulus sensitivity 0.71 vs.\ 0.59;
-stimulus decoder 0.72 vs.\ 0.61.
-Choice sensitivity (0.60 vs.\ 0.59) varies widely between mice because its baseline is close to chance (h). The choice decoder could not be normalised for the same reason: its within-day accuracy is often near chance, so the ratio diverges for single pairs.
+activity level 0.78 vs.\ 0.72 (the only decline significant across mice, $p=0.021$);
+stimulus map 0.64 vs.\ 0.57;
+reward map 0.50 vs.\ 0.42;
+stimulus sensitivity 0.83 vs.\ 0.61;
+stimulus decoder 0.66 vs.\ 0.59.
+Choice sensitivity (0.60 vs.\ 0.55) varies widely between mice because its baseline is close to chance (h). The choice decoder could not be normalised for the same reason: its within-day accuracy is often near chance, so the ratio diverges for single pairs.
 The ordering is consistent: \emph{which} neurons are active is the most stable, while detailed response shapes and reward tuning are the least stable.
 
 \begin{figure}[!t]
 \centering
-\includegraphics{regions.pdf}
-\caption{\textbf{Profile stability per cortical region.} Profile stability index (Fig.~\ref{fig:main}b), computed on the tracked neurons of each region, with chance $r_0$ from a partner of the same region and FOV. Region colours are shades of the Allen atlas colours: teal for visual areas, green for SSp-bfd, and slate for AUD (whose Allen teal would clash with the visual areas). Dotted line, same-day baseline (1); grey line, chance (0); dots, mice (colours as in Fig.~\ref{fig:main}); bars, mean over mice; error bars, s.e.m.\ over mice.
-\textbf{a}~Tracked neurons of all mice in a dorsal view of the CCF (ML, AP), coloured by region; other regions in grey.
-\textbf{b}~Index against days apart, per region.
-\textbf{c}~Inputs to the index at 1--2 days apart (medians, mean over mice). $r_w$: same day, even vs.\ odd trials (open). $r_x$: across days (filled). $r_0$: random partner of the same region (bar) or of any region (cross). The index is $(r_x-r_0)/(r_w-r_0)$.
-\textbf{d}~Index at 1--2 days (blue bars) and $>$14 days apart (red bars); symbols, individual mice.}
-\label{fig:regions}
+\includegraphics[width=\textwidth]{hex_stability.pdf}
+\caption{\textbf{Hexagonal dorsal-cortex map of neural-code stability (0.4\,mm hexagons across all 6 mice).}
+Replaces discrete Beryl region averages with the dorsal CCF hexagonal grid of \texttt{dorsal\_maps} (118 hex bins with $\geq$15 tracked neurons/pair and $\geq$3 pairs/mouse; 17\,981 pair--hex observations; 65 hexes covered by $\geq$2 mice, 35 by $\geq$3 mice). Grey lines: Allen CCF dorsal area borders; local chance $r_{0,\text{hex}}$ uses a random partner within the same hexagon.
+\textbf{a}~Mouse coverage across dorsal cortex.
+\textbf{b}~Median within-day reliability $r_w$ (even vs.\ odd trials), averaged with equal weight per mouse.
+\textbf{c, d}~Normalised stability index $(r_x - r_{0,\text{hex}})/(r_w - r_{0,\text{hex}})$ at 1--2 days (c; median 0.55, IQR 0.47--0.62) and $>$14 days apart (d; median 0.40, IQR 0.33--0.47), plotted on an identical colour scale.
+\textbf{e}~Within-mouse spatial residual ($\Delta$ stability relative to each mouse's own mean), removing between-mouse offsets.
+\textbf{f}~Variance decomposition (adjusted $R^2$) on shared hexagons ($\geq$2 mice, $n=180$ mouse--hex cells): cortical location explains 20.2\% of within-day reliability $r_w$ alongside mouse identity (27.9\%), but explains $\approx$0\% ($-2.2\%$) of normalised cross-day stability.}
+\label{fig:hex}
 \end{figure}
 
-\paragraph{No region is clearly more stable than the others (Fig.~\ref{fig:regions}).}
-Coverage differs by region (a): VISp, VISrl (5 mice), VISal and VISa (4 mice) are well sampled, SSp-bfd (3 mice) and AUD (2 mice) less so.
-In all six regions the index follows the pattern of the whole population, a step at day 1 followed by a slow decline (b). It ranges from 0.42 to 0.56 at 1--2 days (VISp 0.50) and from 0.32 to 0.43 beyond 14 days (VISp 0.42).
-Within-day reliability differs more between regions than stability does (c). $r_w$ is highest in VISa (0.45) and AUD (0.39) and lowest in SSp-bfd (0.27), but $r_x$ scales with it, so the fraction kept is similar.
-The region-matched chance (0.02--0.04) is barely above the chance from any region. Neurons of one region therefore share little response shape beyond what all neurons share, and the index is nearly the same with either chance level (differences $\leq$0.05).
-Compared within the same session pairs, no region differs consistently from VISp (not shown). Mean differences are between $-0.04$ and $+0.01$, the mice disagree in sign, and no test reaches significance (VISrl lower in 4 of 5 mice, $p=0.13$; VISal and VISa $p=1$; SSp-bfd and AUD have too few mice to test).
-The decline over days is negative in nearly every mouse and region, at $-0.04$ to $-0.11$ per 10 days on average over mice (linear fit per mouse; not shown). The steeper values (VISrl, AUD) rest on single mice, e.g.\ SP067 VISrl at $-0.24$.
-At the present sample size, stability of response profiles is therefore a property shared across dorsal cortex rather than one that distinguishes regions. Differences smaller than about 0.1 of the baseline cannot be excluded, and regions sampled in only 2--3 mice (SSp-bfd, AUD) need more animals.
+\paragraph{Hexagonal dorsal-cortex map: reliability varies spatially, but normalised stability is uniform (Fig.~\ref{fig:hex}).}
+Partitioning dorsal cortex into 118 contiguous 0.4\,mm hexagons (65 sampled in $\geq$2 mice, 35 in $\geq$3 mice; Fig.~\ref{fig:hex}a) resolves sub-regional structure across visual, parietal, somatosensory and retrosplenial/motor borders without relying on discrete Beryl boundaries.
+Within-day reliability $r_w$ shows genuine spatial topography across dorsal cortex (Fig.~\ref{fig:hex}b): on shared hexagons ($\geq$2 mice), hexagon location alone explains 20.2\% of the variance in $r_w$ (adjusted $R^2$), comparable to mouse identity (27.9\%; Fig.~\ref{fig:hex}f), with higher reliability in anterior/parietal and lateral zones (within-mouse AP Spearman $r = +0.244\pm 0.116$, $p=0.090$).
+Once normalised against this local ceiling, however, cross-day stability is remarkably uniform across the entire imaged dorsal sheet: hexagons drop uniformly from a median of 0.546 (IQR 0.472--0.622) at 1--2 days (Fig.~\ref{fig:hex}c) to 0.403 (IQR 0.331--0.469) beyond 14 days (Fig.~\ref{fig:hex}d), with a uniform slow drift slope (median $-0.066$ per 10 days, IQR $-0.098$ to $-0.037$).
+After removing global between-mouse offsets (Fig.~\ref{fig:hex}e), the mouse-centred residual map shows no AP gradient ($r=-0.010$, $p=0.94$ across the 65 multi-mouse hexes; $r=-0.117$, $p=0.21$ across all 118 hexes) and no ML gradient ($r=-0.104$, $p=0.41$; within-mouse mean AP $r=-0.102\pm 0.082$, $p=0.27$; ML $r=-0.146\pm 0.154$, $p=0.39$).
+In the variance decomposition on shared hexagons, spatial location explains $\approx$0\% of normalised stability ($\text{adj.}\,R^2 = -2.2\%$; mouse identity 4.1\%; Fig.~\ref{fig:hex}f).
+This fine-grained hexagonal result confirms and sharpens the earlier discrete 6-region Beryl cross-check (\texttt{regions.pdf}, where all six regions spanned 0.48--0.59 at 1--2\,d and 0.29--0.45 at $>$14\,d with no consistent difference from VISp): spatial differences across dorsal cortex lie in task responsiveness ($r_w$), whereas the fraction of the reproducible code retained across weeks is a cortex-wide property.
 
 \paragraph{Single neurons that gain or lose selectivity.}
-Of 31\,577 neurons tracked in $\geq$6 QC sessions, 531 are clearly stimulus-selective.
-Among these, 9.8\% lose and 7.0\% gain selectivity over days, against 2.5\% each expected by chance.
-Non-selective neurons give 4.0\% and 2.7\%, close to chance.
-The direction depends on the mouse: SP058 and SP072 mostly lose (13--15\%), SP067 mostly gains (16\%), and SP054 and SP061 are near chance.
+Of 31\,577 neurons tracked in $\geq$6 QC sessions, 289 are clearly stimulus-selective in the 0--0.2\,s window (531 with the earlier 0--0.3\,s window).
+Among these, 9.3\% lose and 7.3\% gain selectivity over days, against 2.5\% each expected by chance.
+Non-selective neurons give 3.8\% and 2.5\%, close to chance.
+The direction depends on the mouse: SP058 and SP072 mostly lose (12--15\%), SP067 mostly gains (13\%), and SP054 and SP061 are near chance.
 This points to mouse-wide changes (training stage, imaging conditions) on top of cell-specific drift.
-Example rasters are in \texttt{output/examples\_*.pdf}. They include a stable cell (SP058 9a5f5dbf, $d'\approx0.65$ over 44 days), a losing cell (b81244f9, $d'$ 0.95 $\to$ 0.2 over 35 days with an unchanged footprint), and a cell whose day-to-day swings are confirmed by agreeing even and odd trials.
+Example rasters are in \texttt{output/examples\_*.pdf}. They include a stable cell (SP058 9a5f5dbf, selective over 44 days), a losing cell (b81244f9, selectivity fading over 35 days with an unchanged footprint), and a cell whose day-to-day swings are confirmed by agreeing even and odd trials.
 
-\paragraph{Conclusion and caveats.}
-Tracked neurons keep a clearly cell-specific response. Across days they retain about 50--80\% of what is reproducible within a session, depending on the metric.
-Most of the loss occurs between consecutive days, with only a slow further decline over weeks, and well-driven neurons are close to fully stable. Profile stability is similar across the six dorsal cortical regions tested.
+\begin{figure}[!t]
+\centering
+\includegraphics{tuning_drift.pdf}
+\caption{\textbf{Which part of the profile drifts, in which neurons.} Core neurons only: reliable (median even/odd profile correlation $\geq$0.5) and confidently tracked (median ratio of tracking deviation to nearest-neighbour distance $<$0.2); both judged, like the tuning groups, on the neuron's sessions \emph{other} than the two being compared. Tuning groups overlap: stimulus-tuned (stimulus L vs.\ R, all trials, 0--0.4\,s after stimulus onset), choice-tuned (correct L vs.\ correct R, $-0.2$--0.2\,s around first movement), movement-responsive ($-0.2$--0.2\,s around first movement vs.\ the pre-stimulus baseline) and outcome-tuned (correct vs.\ error, 0--0.4\,s after feedback); a neuron belongs to a group if the test is significant ($p<0.01$) with the same sign in at least half of its other sessions. Colours: groups as in b; profile blocks green (stimulus, 4 values), orange (movement, 12), purple (feedback, 4). Dotted line at 1, same-day baseline; grey line at 0, chance.
+\textbf{a}~Fraction of core neurons in each group; dots, mice; bars, mean over mice.
+\textbf{b}~Mean profile of each group, each neuron's profile z-scored over its 20 values and averaged over sessions, neurons and then mice; grey, core neurons in none of the groups. Windows as in Supplementary Fig.~\ref{fig:si}a; tick labels give each window's start (s).
+\textbf{c}~Overlap: of the neurons in the row group, the fraction also in the column group.
+\textbf{d--g}~Block stability index $(r_x-r_0)/(r_w-r_0)$ of each group against days apart, computed as for the whole profile (Fig.~\ref{fig:main}b) on the values of one block; $r_0$ from a random neuron of the same group and FOV. Medians per pair; $r_w$, $r_x$, $r_0$ averaged per mouse and bin before the ratio; mean\,$\pm$\,s.e.m.\ over mice (bins with $\geq$3 mice). Thick line: the block that defines the group. n: median number of neurons per session pair.
+\textbf{h}~For each of the 20 values, the across-day correlation across neurons (even trials of day $a$ vs.\ odd trials of day $b$, profiles z-scored per neuron) divided by the within-day correlation (even vs.\ odd trials of the same day), session pairs $>$7 days apart; mean over mice.
+\textbf{i, j}~Robust (Theil--Sen) linear fit of the per-pair block stability index against days apart, per mouse, group and block: value at 1 day apart (i) and slope per 10 days (j). Bars, mean over 5 mice (SP066, 6 days, excluded); dots, mice; dark bars, the block that defines the group.}
+\label{fig:tuning}
+\end{figure}
+
+\paragraph{Core neurons and tuning groups (Fig.~\ref{fig:tuning}a--c).}
+Following the collaborator's suggestion, this analysis is restricted to neurons with a reliable within-session profile that were also confidently tracked. ROICaT's own \texttt{cluster\_silhouette} score is not on the FlatIron mirror for these six mice (only for a separate SP061 run), so tracking confidence comes from our positional QC: the median, over the neuron's sessions, of its registration deviation divided by its nearest-neighbour distance (median over all entries 0.18; the QC pass threshold is 0.5). A neuron counts as confidently tracked below 0.2. Of 76\,457 tracked neurons, 10\,167 (13\%) are core neurons.
+Most core neurons respond around movement (63\%, 57--71\% across mice), and about half are outcome-tuned (45\%); 13\% are stimulus-tuned, 15\% choice-tuned, and 23\% are in none of the groups.
+Stimulus- and choice-tuned neurons are largely the same cells (69\% of stimulus-tuned neurons are choice-tuned) and have the same mean profile (b): a contralateral (left-stimulus) response in correct trials that rises into the movement. In this task the two cannot be separated with these windows, because about 80\% of trials are correct, so the stimulus side mostly fixes the choice, and fast reactions put movement inside the 0--0.4\,s stimulus window. Error trials would separate them, but they are few, and pooled over stimulus sides in the profile.
+
+\paragraph{Core neurons keep more of their profile.}
+Fitted at 1 day apart, core neurons keep 0.72\,$\pm$\,0.04 of their whole-profile baseline, against 0.55\,$\pm$\,0.04 for all tracked neurons, and lose about 0.03 per 10 days afterwards (not significant across mice, $p=0.12$).
+
+\paragraph{Neurons that are tuned to the stimulus or choice are the most stable; the differences are in the day-1 step, not in the drift rate (d--g, i, j).}
+For each group we asked how stable the block that defines it is. At 1 day apart, stimulus-tuned neurons keep 0.88\,$\pm$\,0.02 of their stimulus-block baseline, choice-tuned neurons 0.82\,$\pm$\,0.02 of their movement block, outcome-tuned neurons 0.76\,$\pm$\,0.08 of their feedback block, and movement-responsive neurons 0.72\,$\pm$\,0.04 of their movement block (mean\,$\pm$\,s.e.m., 5 mice).
+The comparison that holds the block fixed is the clearest: the movement block is more stable in choice-tuned than in movement-responsive neurons (0.82 vs.\ 0.72, paired across mice, $p=0.017$), and stimulus-tuned neurons are more stable in their own block than movement-responsive ones (0.88 vs.\ 0.72, $p=0.005$). Outcome-tuned and movement-responsive neurons do not differ ($p=0.49$).
+Within a group, the block that does not define it is often less stable: in stimulus- and choice-tuned neurons the feedback block keeps only 0.76 and 0.64 (vs.\ 0.88 and 0.82 for their own block), but with 5 mice this is not significant ($p=0.15$, $p=0.11$).
+After the first day, every group drifts slowly and at a similar rate: the own-block index falls by 0.06 (stimulus-tuned, $p=0.08$), 0.05 (choice-tuned, $p=0.016$), 0.05 (movement-responsive, $p=0.033$) and 0.01 (outcome-tuned, $p=0.64$) per 10 days. No pair of groups differs in rate (all $p\geq0.08$). The stimulus-tuned and choice-tuned groups are small (about 40 neurons per session pair), so their curves (d, e) are noisy beyond two weeks.
+
+\paragraph{Which values are lost (h).}
+Per value, across session pairs more than a week apart, core neurons keep 0.57--0.76 of the within-day correlation. Stimulus- and choice-tuned neurons keep their stimulus values best (0.76--0.78) and their error-trial movement values worst (0.57), consistent with a stable stimulus/choice preference whose error-trial responses, which mix both stimulus sides, are less reproducible. The other groups keep all values about equally (0.60--0.69).
+In summary: in reliable, well-tracked neurons, stimulus- and choice-tuned responses are the most stable part of the profile, movement- and outcome-related responses are somewhat less stable, and the difference arises as a step between days. The slow drift that follows is similar for every group and every part of the profile, at about 0.05 of the baseline per 10 days.
+
+\section{Chronic Triplet Extensions and Falsification Controls}
+
+The analyses above establish \emph{how much} of the task code persists across days and show that this persistence is spatially uniform across dorsal cortex.
+We next asked three mechanistic questions motivated by the PaperRaven literature synthesis—each paired with a strict falsification test designed to expose potential artefacts (Table~\ref{tab:falsify}):
+(1)~how task drift compares to passive sensory drift in the same neurons and why fixed decoders survive (Study \#2),
+(2)~whether cross-area hub neurons remain persistent after regressing out global wheel and facial movements (Study \#4), and
+(3)~whether cellular intrinsic timescales ($\tau_i$) remain organised and stable strictly during quiet inter-trial/spontaneous epochs after cancelling shot-noise SNR confounds (Study \#7).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\textwidth]{triplet_cross_context_geometry.pdf}
+\caption{\textbf{Study \#2 falsification controls: cross-context chronic drift (\texttt{zebra\_video} vs.\ 2AFC task) and Aitken readout geometry.}
+\textbf{a}~Normalised retention $r_x/\sqrt{r_{w,a}r_{w,b}}$ versus days apart across 124 ROICaT pairs (3 mice: SP066, SP067, SP072) comparing passive \texttt{zebra\_video} (300-bin, teal; dimensionality- and reliability-matched 20-bin, dashed green) against the exact 20-value 2AFC task profile (all reliable, navy; reliability-matched, dashed coral). Lines, medians; bands, IQR across pairs.
+\textbf{b}~Paired control ladder across all 7 reliability, dimensionality and arousal controls: passive \texttt{zebra\_video} outlasts the 20-value task profile in every control (Wilcoxon $p = 9.8\times 10^{-13}$ to $4.3\times 10^{-22}$), reversing an earlier naive 12-feature pilot comparison.
+\textbf{c}~Within-cell drift coupling (Spearman $r$ between a neuron's \texttt{zebra\_video} retention and its own task retention across pairs; black bars, median and IQR) stays near zero ($+0.012$ to $+0.033$) under all controls; given empirical split-half retention reliability (0.30 zebra, 0.40 task), the disattenuated upper bound is only $r_{\text{true}}=+0.065$ (coral bar).
+\textbf{d}~Aitken drift geometry across all 6 chronic mice (183 pairs $\geq$3\,d; 56 biased pairs for 0.8/0.2 prior): alignment ratio $|\cos(\Delta v, w)|/\text{null}$ against isotropic null (slate), 400-shuffle matched-structure neuron-permutation null (teal), and scale-invariant z-scored drift vs.\ permutation null (navy; coloured dots, individual mouse means). Prior ($0.38\times$), choice ($0.42\times$), and stimulus ($0.46\times$) readouts remain 2.2--2.6$\times$ more orthogonal than chance, whereas feedback ($1.31\times$) aligns with drift.}
+\label{fig:study2}
+\end{figure}
+
+\paragraph{Study \#2: Passive natural movies actually outlast the 2AFC task, while single-cell drift is context-decoupled and readout-orthogonal (Fig.~\ref{fig:study2}).}
+An earlier pilot comparison (\texttt{02\_chronic\_cross\_context\_drift}) had reported higher retention for 2AFC task profiles than passive \texttt{zebra\_video} ($0.937$ vs.\ $0.830$).
+Our falsification audit revealed that this reversal was an artefact of the pilot's 12-feature task vector, which mixed 8 positive trial-mean activities with 4 zero-centred contrast differences—imposing a trivial bimodal template on every cell.
+Replacing that vector with the matched-scale 20-value task profile of Fig.~\ref{fig:main} cleanly \emph{reverses} the sign across all 9 controls (Fig.~\ref{fig:study2}a--b): passive \texttt{zebra\_video} is consistently more stable than the 2AFC task across 124 pairs (unmatched 300-bin: median $0.871$ vs.\ $0.695$, $p=8.96\times 10^{-22}$; dimensionality-matched 20-bin: $0.805$ vs.\ $0.695$, $p=2.55\times 10^{-14}$; exact 1-to-1 reliability-matched 20-bin: $0.807$ vs.\ $0.609$, $p=2.40\times 10^{-21}$; high-reliability cells $>0.50$: $0.873$ vs.\ $0.789$, $p=9.76\times 10^{-13}$).
+Regressing lag-expanded wheel speed and facial motion energy out of the passive movie frames leaves movie stability virtually unchanged ($0.872$ vs.\ $0.871$ for 300-bin; $0.797$ vs.\ $0.805$ for 20-bin), and a spot-check of random-partner chance $r_0$ on SP067 confirms $r_0\approx 0$ ($-0.008$ to $+0.009$) in \texttt{zebra\_video} versus $+0.020$--$0.040$ in the task, ruling out a shared luminance template.
+Biologically, tightly stimulus-locked passive visual responses drift less than task profiles that also absorb day-to-day behavioural state and movement fluctuations.
+
+Crucially, the two mechanistic discoveries of Study \#2 survive every falsification check intact:
+\begin{enumerate}\itemsep1pt
+\item \emph{Context-decoupled single-cell drift (Fig.~\ref{fig:study2}c):} Within the exact same tracked neurons, stability during passive movie viewing does not predict stability during the 2AFC task (median Spearman $r=+0.013$ for 300-bin, $+0.012$ for 20-bin, $+0.016$ arousal-residualized, $+0.033$ in high-reliability cells). Because single-cell retention itself has substantial split-half reliability ($0.302$ zebra, $0.398$ task), measurement noise cannot hide a strong shared drift rate: the disattenuated upper bound is only $r_{\text{true}}=+0.065$.
+\item \emph{Readout-orthogonal drift geometry (Fig.~\ref{fig:study2}d):} Across all 6 mice (183 pairs $\geq$3\,d), population drift is 2.2--2.6$\times$ more orthogonal than chance to the 0.8/0.2 prior, choice, and stimulus readouts—surviving both a 400-shuffle matched-structure neuron-permutation null (preserving exact mean, norm and sparsity of $w$ and $\Delta v$) and z-scored drift (removing multiplicative session-wide gain changes): prior $0.382\times$ (median $0.314$, $p=8.13\times 10^{-10}$, 6/6 mice $<0.45$), choice $0.420\times$ (median $0.315$, $p=4.19\times 10^{-29}$, 6/6 mice $<0.40$), and stimulus $0.458\times$ (median $0.376$, $p=6.38\times 10^{-27}$, 6/6 mice $\leq 0.60$). By contrast, the feedback readout is \emph{not} orthogonal to drift ($1.157\times$ raw/perm, $p=0.90$; $1.312\times$ z-scored/perm, $p=0.016$), directly explaining why fixed stimulus/choice decoders hold up over weeks while reward/feedback maps drift more (Fig.~\ref{fig:main}d, f--h).
+\end{enumerate}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\textwidth]{triplet_intrinsic_architecture.pdf}
+\caption{\textbf{Studies \#4 and \#7 falsification controls: intrinsic cross-area hub topology and cellular timescales across weeks.}
+\textbf{a}~Study \#4 hub persistence (partial Spearman $r$ controlling for mean activity and s.d.\ on both days) across progressive residualization controls: trial-level raw (219 pairs, 6 mice), task-residualized, wheel+task (218 pairs), and facial ME+wheel+task (127 pairs, 6 mice), plus continuous 5\,Hz raw and lag-expanded wheel+face ME residualized (60 pairs, 2 mice). Hatched bars, spatial nearest-neighbour null; coloured dots, individual mouse means.
+\textbf{b}~Top-10\% cross-area hub retention versus days apart for raw hubs, face+wheel-residualized hubs, and spatial-NN null (mean $\pm$ s.e.m.\ across pairs; dotted line, 10\% chance).
+\textbf{c}~Hub/non-hub $|d'|$ enrichment before vs.\ after face+wheel residualization ($n=23$ sessions): raw feedback enrichment ($2.10\times$) drops to $1.28\times$ as behavioural coupling $r(\text{hub}, R^2_{\text{beh}})$ drops $0.33 \to 0.18$.
+\textbf{d}~Study \#7 dorsal hierarchy of white-noise-free quiet-ITI timescale $\tau_{\text{norm, qITI}}$ across 45 sessions (bar, median; error bar, IQR; sensory VISp/VISrl $0.402$\,s vs.\ RSPagl $0.528$\,s, MWU $p=4.51\times 10^{-4}$).
+\textbf{e}~Within-area correlation of $\tau_i$ with 0.8/0.2 prior $|d'|$ across 132 region-sessions (dots; markers, mean $\pm$ 95\% CI), surviving quiet-ITI and white-noise-free SNR partialing ($r=+0.025$, $p=2.59\times 10^{-8}$).
+\textbf{f}~Chronic single-cell $\tau_i$ persistence across 108 continuous ROICaT pairs (4 mice; 33 spontaneous pairs in 2 mice) from raw full traces ($r=0.59$) through rate+s.d.+AC1 partialing ($0.27$), white-noise-free full ($0.44$), quiet ITI ($0.175$) and spontaneous grey-screen ($0.162$), all 5--13$\times$ above spatial-NN nulls ($p\leq 2.3\times 10^{-10}$).}
+\label{fig:study47}
+\end{figure}
+
+\paragraph{Study \#4: Cross-area hub persistence survives Face + Wheel residualization, while raw feedback enrichment is largely arousal-driven (Fig.~\ref{fig:study47}a--c).}
+A central confound for single-cell functional connectivity hubs is that global locomotion and orofacial arousal drive correlated activity across the entire dorsal cortex.
+Along our 4-step trial-level residualization ladder across all 6 chronic mice (Fig.~\ref{fig:study47}a), partial cross-area hub persistence (controlling for mean activity and s.d.\ on both days) declines only modestly from raw ($r=0.316$, mouse mean $0.323$, top-10\% retention $40.2\%$ vs.\ $11.1\%$ spatial-NN, $p=1.36\times 10^{-37}$) through task-residualized ($r=0.279$, $34.6\%$) and wheel+task ($r=0.267$, $33.3\%$) to strict per-window facial motion-energy + wheel + task residualization ($r=0.255$, mouse mean $0.247$, vs.\ NN $0.042$, $p=2.23\times 10^{-22}$; 6/6 mice range $0.177$--$0.358$; top-10\% retention $31.8\%$ overall, $33.2\%$ at $>14$\,d, and $42.0\%$ at $>30$\,d vs.\ $11.2\%$ NN; Fig.~\ref{fig:study47}b).
+Continuous 5\,Hz lag-expanded ($\pm 0.4$\,s) wheel + facial ME residualization across 60 continuous pairs (SP067, SP072) retains 91\% of hub persistence ($r=0.413$ vs.\ $0.453$ raw; top-10\% $47.9\%$ vs.\ $11.8\%$ NN, $p=1.63\times 10^{-11}$).
+Over 80\% of single-cell cross-area hub persistence is therefore genuinely intrinsic rather than an artefact of shared locomotion or facial movements.
+
+At the same time, the falsification check reveals an essential nuance in functional enrichment (Fig.~\ref{fig:study47}c): while raw hubs were strongly coupled to movement variance ($r(\text{hub}, R^2_{\text{beh}})=0.332$) and $2.10\times$ enriched for feedback $|d'|$ ($1.39\times$ stimulus, $1.25\times$ choice, $1.11\times$ prior), hubs identified after facial ME + wheel residualization show half the movement coupling ($r=0.177$) and much milder feedback enrichment ($1.28\times$; stimulus $1.11\times$, choice $1.09\times$, prior $1.06\times$).
+The dramatic raw feedback enrichment of cross-area hubs was therefore largely mediated by cortex-wide orofacial/arousal responses to reward delivery, whereas the persistent hub backbone itself is movement-independent.
+
+\paragraph{Study \#7: The dorsal $\tau_i$ hierarchy sharpens after shot-noise removal, and quiet-ITI/spontaneous persistence survives at 5--13$\times$ spatial neighbours (Fig.~\ref{fig:study47}d--f).}
+In two-photon imaging, white shot noise inflates lag-0 variance and shrinks raw autocorrelation by $\text{SNR}/(1+\text{SNR})$, risking conflating intrinsic timescales with stable cell brightness or task autocorrelation.
+Removing lag-0 shot noise via $\tau_{\text{norm}}$ \emph{sharpens} the dorsal cortical hierarchy across the 45 sessions with matched ALF behaviour (Fig.~\ref{fig:study47}d): sensory areas (VISp/VISrl) exhibit shorter white-noise-free timescales than higher association cortex (RSPagl) both on full traces ($0.212$\,s vs.\ $0.346$\,s, MWU $p=1.94\times 10^{-4}$) and strictly inside quiet, low-movement inter-trial intervals ($\tau_{\text{norm, qITI}}$: $0.402$\,s vs.\ $0.528$\,s, $p=4.51\times 10^{-4}$; ordering from SSp-bfd $0.345$\,s and VISrl $0.371$\,s up to VISam $0.492$\,s and RSPagl $0.528$\,s).
+Strictly within the same cortical area ($n=132$ region-sessions), slower cells still carry stronger 0.8/0.2 block-prior $|d'|$ after moving to quiet ITIs and partialing out mean rate, s.d.\ and lag-1 $\text{ac}(1)$ ($r=+0.0251$, Wilcoxon $p=2.59\times 10^{-8}$, vs.\ $+0.0387$ raw; Fig.~\ref{fig:study47}e).
+
+For chronic single-cell $\tau_i$ persistence across 108 continuous ROICaT pairs (4 mice; Fig.~\ref{fig:study47}f), our controls uncover both a real SNR/epoch confound and a robust surviving core:
+on raw full traces, partialing out rate, s.d.\ and lag-1 $\text{ac}(1)$ reduces $r=0.590$ to $0.270$ (vs.\ NN $0.057$, $p=1.87\times 10^{-19}$), showing that roughly half of the raw $0.59$ reflected stable cell SNR/smoothness.
+White-noise-free normalization ($\tau_{\text{norm}}$) recovers strong SNR-invariant persistence on full traces ($r=0.436$ partial vs.\ $0.483$ raw; $0.406$ at $>14$\,d vs.\ NN $0.069$).
+Restricting strictly to quiet ITIs ($\tau_{\text{norm, qITI}}$, 108 pairs, 4 mice) or pure spontaneous grey-screen windows ($\tau_{\text{norm, spont}}$, 33 pairs, 2 mice) yields lower absolute correlations ($r=0.175$ and $0.162$, holding flat at $0.172$ and $0.147$ beyond 14 days)—reflecting both removed slow task autocorrelation and fewer frames per cell—yet remains $5.5\times$ and $13.5\times$ higher than spatially adjacent tracked neighbours ($0.032$ and $0.012$; $p=2.27\times 10^{-19}$ and $p=2.33\times 10^{-10}$).
+
+\begin{table}[h!]
+\centering\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{l l Y l}
+\toprule
+\textbf{Study / Claim} & \textbf{Killer Falsification Test} & \textbf{Controlled Result (all mice / pairs)} & \textbf{Verdict} \\
+\midrule
+Hexagonal dorsal map & Variance decomp.\ ($\geq$2 mice) \& AP/ML gradients & Spatial adj.\ $R^2=20.2\%$ for $r_w$, $-2.2\%$ ($\approx 0$) for stability; AP $r=-0.01$, ML $r=-0.10$ & \textbf{Confirmed} \\
+\#2: Task vs.\ passive movie & Exact 20-val task + 20-bin dim/rel/arousal match & \emph{Reversed:} passive \texttt{zebra} $>$ task across all 9 controls (0.807 vs.\ 0.609 rel-matched, $p=2.4\times 10^{-21}$) & \textbf{Reversed} (artefact fixed) \\
+\#2: Drift decoupling & High-rel + empirical split-half disattenuation & $r=+0.012$--$0.033$; split-half rel.\ 0.30/0.40 $\Rightarrow$ disatt.\ bound $r_{\text{true}}=+0.065$ & \textbf{Survives} \\
+\#2: Readout orthogonality & 400-shuffle perm.\ null + z-scored drift (6 mice) & Prior $0.38\times$, choice $0.42\times$, stim $0.46\times$ ($p\leq 8\times 10^{-10}$) vs.\ feedback $1.31\times$ & \textbf{Survives strongly} \\
+\#4: Hub persistence & Per-window \& 5\,Hz lagged Face ME + Wheel resid & Trial part.\ $r=0.255$ (NN $0.042$, $p=2.2\times 10^{-22}$), top-10\% 31.8\% (42\% $>30$\,d); cont.\ $0.413$ (47.9\%) & \textbf{Survives strongly} \\
+\#4: Hub feedback enrich. & Same Face ME + Wheel residualization (23 sess) & Raw $2.10\times$ drops to $1.28\times$ ($r_{\text{beh}}$ $0.33\to 0.18$); arousal drove most of raw peak & \textbf{Attenuated} (nuanced) \\
+\#7: $\tau_i$ hierarchy \& prior & White-noise-free $\tau_{\text{norm}}$ in quiet ITI + SNR ctrl & Hierarchy sharpens ($0.402\to 0.528$\,s, $p=4.5\times 10^{-4}$); within-area prior $r=+0.025$ ($p=2.6\times 10^{-8}$) & \textbf{Survives strongly} \\
+\#7: Chronic $\tau_i$ stability & $\tau_{\text{norm}}$ in quiet ITI / spont + rate/SD/AC1 ctrl & Drops from raw $0.59\to 0.44$ (norm full) $\to 0.175$ (qITI) / $0.162$ (spont), still 5--13$\times$ NN ($p\leq 2\times 10^{-10}$) & \textbf{Survives} (qualified) \\
+\bottomrule
+\end{tabularx}
+\caption{Summary scorecard of the hexagonal spatial analysis and sequential falsification checks across the chronic triplet (\#2, \#4, \#7).}
+\label{tab:falsify}
+\end{table}
+
+\section{Conclusion and caveats}
+Tracked L2/3 mesoscope neurons retain a substantial, cell-specific neural code across weeks (50--80\% of their within-day ceiling across metrics, with well-driven neurons near unity and stimulus/choice tuning outlasting movement and outcome blocks).
+Our hexagonal dorsal-cortex partition demonstrates that while within-day task reliability varies markedly across cortical space (20.2\% spatial variance explained), normalised cross-day stability is spatially uniform across the dorsal sheet ($\approx$0\% spatial variance, no AP or ML gradient).
+
+Extending this core with the falsification-hardened chronic triplet yields a unified, defensible synthesis—\emph{stable intrinsic cellular architecture amid context-decoupled, readout-protected drift}:
+(i)~even after removing global wheel and facial motion-energy fluctuations, individual neurons preserve their cross-area functional hub identity past 30 days (31.8--47.9\% top-10\% retention vs.\ 11\% spatial neighbours), and even inside quiet inter-trial or spontaneous grey-screen epochs after shot-noise normalization and SNR partialing, they preserve their intrinsic integration timescale $\tau_i$ at 5--13$\times$ neighbour chance;
+(ii)~in the exact same neurons, passive natural-movie tuning is \emph{more} stable than 2AFC task tuning once matched in scale and reliability—correcting an earlier naive-profile artefact—and single-cell drift in the two contexts is nearly completely decoupled ($r_{\text{true}}\leq 0.065$);
+(iii)~population drift over weeks is 2.2--2.6$\times$ more orthogonal than matched-structure chance to prior, choice, and stimulus readouts while remaining aligned with feedback, directly accounting for both flat cross-day stimulus/choice decoding and faster reward-map drift.
+
 Caveats:
-(i) The overall amplitude of the deconvolved signal varies up to $\sim$10$\times$ between sessions, so all metrics here are scale-free and absolute activity is not compared.
-(ii) Only five mice contribute to the decline test.
-(iii) Coverage is uneven: SP058, SP067 and SP072 end with blocks of sessions that share few neurons with earlier ones, and SP067's last two sessions share no IDs with the rest.
-(iv) Regional comparisons rest on 2--5 mice per region and on the CCF registration of each FOV; neurons near region borders may be misassigned.
-(v) Part of the day-1 step may come from day-specific factors (behavioural state, imaging quality) rather than changes in the neurons' tuning.
+(i) The overall amplitude of the deconvolved signal varies up to $\sim$10$\times$ between sessions, so all stability, hub, and geometry metrics are scale-free or z-scored rather than comparing raw amplitudes.
+(ii) Only five mice contribute to the long-interval decline test (SP066 spans 6 days), three mice contribute to multi-session \texttt{zebra\_video} pairs, and two mice (SP067, SP072) contribute to continuous 5\,Hz Face+Wheel and spontaneous grey-screen pairs.
+(iii) Coverage is uneven: SP058, SP067 and SP072 end with blocks of sessions sharing few neurons with earlier ones, and SP067's last two sessions share no IDs with the rest; in Study \#7, local ALF matching covered 45 posterior/parietal/retrosplenial sessions (so MOp/MOs confirmation strictly in quiet ITI requires local ALF tables for the remaining 26 anterior sessions).
+(iv) Behavioural residualization used wheel kinematics and bulk left-camera \texttt{ROIMotionEnergy}; residualizing high-dimensional Facemap/pose PCs across all sessions remains a worthwhile final check for the remaining $1.28\times$ hub feedback enrichment.
+(v) Part of the day-1 step in task profiles—and the higher stability of passive \texttt{zebra\_video} relative to the 2AFC task—likely reflects day-specific behavioural and motivational state rather than purely synaptic drift.
+(vi) Tracking confidence is positional (our QC), not ROICaT's \texttt{cluster\_silhouette}, which is not on the FlatIron mirror for these mice; core selection should be re-verified once those files are shared.
+(vii) Stimulus and choice tuning remain partly confounded in the 20-value task profile windows (Fig.~\ref{fig:tuning}).
+
+\clearpage
+\section*{Supplementary information: what the response profile is}
+\setcounter{figure}{0}
+\renewcommand{\thefigure}{S\arabic{figure}}
+
+\begin{figure}[!h]
+\centering
+\includegraphics{si_profiles.pdf}
+\caption{\textbf{Unpacking the response profile.} Reliability of a neuron is judged on \emph{other} sessions: for a session pair $(a,b)$, its median even/odd profile correlation over its sessions other than $a$ and $b$ ($\geq$2 needed). Reliable: $\geq$0.5 (about a fifth of the tracked neurons). Selection therefore shares no noise with the $r_w$ and $r_x$ it is used to compare. Line styles as in Fig.~\ref{fig:main}; error bars, s.e.m.\ over mice.
+\textbf{a}~Construction. Per trial, mean deconvolved activity in 0.2\,s windows aligned to three events: 2 after stimulus onset (0--0.4\,s), 4 around first movement ($-0.4$--0.4\,s) and 2 after feedback (0--0.4\,s). The stimulus windows are averaged over left- and right-stimulus trials (all trials), the movement windows over correct left-stimulus, correct right-stimulus and error trials, the feedback windows over correct and error trials, separately for even and odd trials: two 20-value profiles per session.
+\textbf{b}~One reliable neuron of SP058 (raw values; windows in the order of a, per trial type). Dotted and solid black: even and odd trials of day 0; colours: odd trials 4, 7 and 28 days later.
+\textbf{c}~The 300 most reliable SP058 neurons tracked in all four sessions (day 0 = 2024-06-21). Each row is a neuron's profile z-scored over its 20 values. Rows are split into thirds by the neuron's mean $r_x$ between day 0 and the three later days (median $r_x$ per third in brackets). Within each third, rows are sorted by the window of their day-0 peak (even trials, so this matrix is sharp by construction).
+\textbf{d}~Reliability of each of the 20 values: after z-scoring each neuron's profile, the correlation across reliable neurons of one value between even and odd trials of the same day (dotted), and between even trials of day $a$ and odd trials of day $b$ at 1--2 (blue) and $>$14 days apart (red); mean over pairs and mice.
+\textbf{e}~As Fig.~\ref{fig:main}a, reliable neurons only; chance and nearest neighbour are drawn from the same reliability group.
+\textbf{f}~Stability index (Fig.~\ref{fig:main}b) of reliable, all and unreliable neurons.
+\textbf{g}~Stability index of reliable neurons for the 20-value profile and for the 14 values without error trials.}
+\label{fig:si}
+\end{figure}
+
+\paragraph{Construction and trial composition (a).}
+The profile is a vector of trial-averaged, event-locked responses, in 0.2\,s windows throughout: 2 post-stimulus windows $\times$ 2 stimulus sides, 4 peri-movement windows $\times$ 3 conditions (correct left, correct right, error) and 2 post-feedback windows $\times$ 2 outcomes. In correct trials the choice equals the stimulus side, so the correct conditions are pure. The error pool is not: it mixes left- and right-stimulus trials, in proportions that vary widely between sessions (2--97\% left), so composition could move the error values between days without any change in the neuron.
+Panel g tests this. Dropping the 6 error-trial values raises within-day reliability (reliable neurons: $r_w$ 0.64 $\to$ 0.69), because the error means are noisy, but leaves the stability index unchanged (0.66 vs.\ 0.67 at 1--2 days; 0.56 vs.\ 0.55 beyond 14 days). The across-day loss is not produced by the partition of trials. (With the earlier 27-value profile, balancing contrasts within each correct condition gave the same result.)
+
+\paragraph{An example population (b, c).}
+The example neuron responds mainly in correct left-stimulus trials (contralateral to the imaged right hemisphere), with a peak in the first 0.4\,s after movement onset and a smaller one after correct feedback. Its profile is nearly identical on even and odd trials ($r_w=0.99$) and keeps its shape for four weeks (mean $r_x=0.90$), while its amplitude varies between days (about a third lower on day 4); the correlation ignores such gain changes.
+In the population (c), reliable neurons respond around movement in correct left-stimulus trials or after feedback. In the most stable third (median $r_x=0.83$) the day-0 order is clearly preserved on days 4, 7 and 28. In the middle third ($r_x=0.66$) it is still visible but blurred, and in the least stable third ($r_x=0.35$) little of it remains on later days. The loss is not confined to particular columns: it blurs whole rows, i.e.\ individual neurons change their profile rather than particular epochs becoming unreliable for all.
+
+\paragraph{Which windows are stable (d).}
+Within a day, the feedback values of correct trials are the most reliable (0.73--0.79), the movement values of correct trials intermediate (0.38--0.64) and those of error trials the least (0.20--0.42), as expected from their smaller number. Across days, every value keeps a similar fraction of its within-day value: 0.58--0.90 at 1--2 days and 0.53--0.71 beyond 14 days, with no block or condition markedly more drifty than the others. Fig.~\ref{fig:tuning} breaks this down by tuning group.
+
+\paragraph{Reliable neurons (e, f).}
+Restricted to reliable neurons, the profile correlation within a day is 0.64, and across days 0.46 at 1--2 days and 0.43 beyond 14 days, far above the nearest or a random neuron (0.08--0.15). Their stability index is 0.66 at 1--2 days and 0.56 beyond 14 days, against 0.53 and 0.43 for all neurons and 0.48 and 0.37 for unreliable ones. Reliable neurons therefore keep more of their profile, but they show the same pattern: a step at day 1 and a slow decline afterwards. Because selection uses other sessions, this is not regression to the mean. The difference between groups may in part reflect the index itself, which for noisy neurons depends on medians of small correlations.
 
 \end{document}

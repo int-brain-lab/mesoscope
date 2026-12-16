@@ -1,19 +1,24 @@
 """Does a neuron's response profile stay the same across days?
 
-Input: OUT/sessions/<subject>/*.npz from data.py (per-trial window means of
-the deconvolved trace, 9 windows: stim 0-0.3 s, pre-move -0.3-0 s, feedback
-0-0.3 s, six 0.2 s bins -0.2..1.0 s around first movement; ROICaT UIDs) and
-OUT/qc_positions.parquet from qc.py (only (UID, session) entries passing the
-spatial tracking QC count as tracked).
+Input: OUT/sessions/<subject>/*.npz from data.py (ROICaT UIDs, positions),
+OUT/sessions20/<subject>/*.npz from data20.py (per-trial means in 0.1 s bins)
+and OUT/qc_positions.parquet from qc.py (only (UID, session) entries passing
+the spatial tracking QC count as tracked).
+
+Response profile (20 values, 0.2 s windows throughout; see PROFILE_LABELS):
+  stimulus  0-0.2, 0.2-0.4 s after stimulus onset    x {stim L, stim R} (all trials)
+  movement  -0.4..0.4 s around first movement, 4 windows
+                                                     x {correct L, correct R, error}
+  feedback  0-0.2, 0.2-0.4 s after feedback          x {correct, error}
+(L/R = stimulus side; in correct trials it fixes the choice.) A pre-stimulus
+baseline (-0.2-0 s) is kept for the responsiveness tests of tuning.py.
 
 Baseline for every metric: even vs odd trials of the same session. Every
 across-day comparison uses the same amount of data: even trials of day a
 against odd trials of day b (and odd a against even b), averaged.
 
 Metrics per session pair (a, b) and tracked neuron:
-  profile: trial-mean activity in the 9 windows for rewarded-left,
-    rewarded-right and unrewarded trials (27 values; errors pooled over sides
-    because trained mice make too few errors on one side).
+  profile: the 20-value response profile above.
       r_w = corr(even_a, odd_a)              within-day (baseline)
       r_x = corr(even_a, odd_b)              across days
       r_0 = as r_x, partner a random other neuron of the same FOV
@@ -21,7 +26,7 @@ Metrics per session pair (a, b) and tracked neuron:
     stability = (med r_x - med r_0) / (med r_w - med r_0)
   activity level: correlation across neurons of log mean activity.
   selectivity maps: correlation across neurons of d' for stimulus side,
-    choice and reward (stimulus, pre-move and feedback windows).
+    choice and reward (stimulus 0-0.2 s, pre-movement -0.2-0 s, feedback 0-0.2 s).
   sensitivity persistence: neurons significantly stimulus- (contra vs ipsi)
     or choice-selective on even trials of day a (Mann-Whitney p < ALPHA);
     fraction also significant with the same sign on odd trials of day b,
@@ -49,7 +54,13 @@ MIN_SHARED = 50       # tracked neurons per session pair
 ALPHA = 0.01          # significance for sensitivity persistence
 N_SHUF = 50          # label shuffles per decoder for chance level
 RIDGE = 0.01          # ridge penalty relative to mean(diag(X X^T)); best of 0.01-10 on one session
-SEL_WIN = {"stim": 0, "choice": 1, "reward": 2}
+# 0.2 s windows (columns of windows20): 0-1 stimulus, 2-5 movement, 6-7 feedback, 8 baseline
+WIN_LABELS = ["stim 0", "stim .2", "move -.4", "move -.2", "move 0", "move .2", "fb 0", "fb .2", "base"]
+SEL_WIN = {"stim": 0, "choice": 3, "reward": 6}
+BLOCKS = {"stim": slice(0, 4), "move": slice(4, 16), "fb": slice(16, 20)}
+PROFILE_LABELS = ([f"stim {c} {w}" for c in "LR" for w in ("0", ".2")]
+                  + [f"move {c} {w}" for c in ("cL", "cR", "err") for w in ("-.4", "-.2", "0", ".2")]
+                  + [f"fb {c} {w}" for c in ("corr", "err") for w in ("0", ".2")])
 
 
 def _date(name):
@@ -83,19 +94,42 @@ def _selectivity(Xw, lab):
     return d, p
 
 
+def windows20(B):
+    """(n, trials, 18) 0.1 s bins of data20.py -> (n, trials, 9) 0.2 s windows (WIN_LABELS)."""
+    B = B.astype(np.float32)
+    return 0.5 * (B[..., 0::2] + B[..., 1::2])
+
+
+def trial_types(stim_left, rw):
+    """Boolean trial masks of the profile conditions."""
+    sl = stim_left == 1
+    return dict(stimL=sl, stimR=~sl, cL=sl & (rw == 1), cR=~sl & (rw == 1), err=rw == 0, corr=rw == 1)
+
+
+def profile20(W, T, h):
+    """(n, 20) profile of the trials h (bool) from windows W (n, trials, 9) and trial masks T."""
+    m = lambda t, w: W[:, t & h][:, :, w].mean(1)  # noqa: E731
+    return np.concatenate([m(T["stimL"], slice(0, 2)), m(T["stimR"], slice(0, 2)),
+                           m(T["cL"], slice(2, 6)), m(T["cR"], slice(2, 6)), m(T["err"], slice(2, 6)),
+                           m(T["corr"], slice(6, 8)), m(T["err"], slice(6, 8))], 1)
+
+
 def session_summary(f, qc_ok=None):
     """Per-neuron even/odd quantities of one session (None if too few trials)."""
     z = np.load(f, allow_pickle=True)
-    X, ch, rw = z["X"], z["choice"], z["reward"]
+    z20 = np.load(OUT / "sessions20" / f.parent.name / f.name)
+    X, ch, rw, sl = windows20(z20["B"]), z20["choice"], z20["reward"], z20["stim_left"]
+    if len(X) != len(z["uid"]):
+        raise ValueError(f"{f}: data20 file does not match")
     odd = np.arange(len(ch)) % 2 == 1
-    types = [(ch == -1) & (rw == 1), (ch == 1) & (rw == 1), rw == 0]
-    if any(min((t & odd).sum(), (t & ~odd).sum()) < MIN_PER_HALF for t in types):
+    T = trial_types(sl, rw)
+    if any(min((T[t] & odd).sum(), (T[t] & ~odd).sum()) < MIN_PER_HALF for t in ("cL", "cR", "err")):
         return None
     halves = [~odd, odd]                                               # even, odd
-    contra = (z["stim_left"][None, :] == 1) == (z["xyz"][:, :1] > 0)  # (n, trials)
+    contra = (sl[None, :] == 1) == (z["xyz"][:, :1] > 0)              # (n, trials)
     labs = {"stim": contra, "choice": ch == 1, "reward": rw == 1}
 
-    prof = np.stack([np.concatenate([X[:, t & h].mean(1) for t in types], 1) for h in halves])
+    prof = np.stack([profile20(X, T, h) for h in halves])
     act = np.stack([np.log(X[:, h].mean((1, 2)) + 1e-3) for h in halves])
     d, p = {}, {}
     for v, w in SEL_WIN.items():
@@ -114,9 +148,9 @@ def session_summary(f, qc_ok=None):
                 prof=prof[:, ok], act=act[:, ok], d={k: v[:, ok] for k, v in d.items()},
                 p={k: v[:, ok] for k, v in p.items()},
                 full={k: (v[0][ok], v[1][ok]) for k, v in full.items()},
-                X={"stim": [np.ascontiguousarray(X[ok][:, h, 0].T) for h in halves],
-                   "choice": [np.ascontiguousarray(X[ok][:, h, 1].T) for h in halves]},
-                y={"stim": [z["stim_left"][h] == 1 for h in halves],
+                X={v: [np.ascontiguousarray(X[ok][:, h, SEL_WIN[v]].T) for h in halves]
+                   for v in ("stim", "choice")},
+                y={"stim": [sl[h] == 1 for h in halves],
                    "choice": [ch[h] == 1 for h in halves]},
                 n_all=len(X), n_trials=len(ch))
 

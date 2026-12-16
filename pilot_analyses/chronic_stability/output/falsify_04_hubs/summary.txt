@@ -1,0 +1,15 @@
+=== FALSIFICATION CHECK #1 (STUDY #4): FACE + WHEEL RESIDUALIZED HUB PERSISTENCE (273.7s) ===
+
+Part A — Trial-level across ALL 6 chronic mice (total pairs=219):
+  raw         (n=219 pairs, 6 mice): raw_r=0.357 | part_r=0.316 (mouse-mean 0.323) vs NN=0.039 (p=1.36e-37) | top10%=40.2% (NN 11.1%)
+  task        (n=219 pairs, 6 mice): raw_r=0.305 | part_r=0.279 (mouse-mean 0.279) vs NN=0.033 (p=1.76e-37) | top10%=34.6% (NN 10.9%)
+  wheel       (n=218 pairs, 6 mice): raw_r=0.291 | part_r=0.267 (mouse-mean 0.267) vs NN=0.032 (p=2.54e-37) | top10%=33.3% (NN 10.9%)
+  face_wheel  (n=127 pairs, 6 mice): raw_r=0.283 | part_r=0.255 (mouse-mean 0.247) vs NN=0.042 (p=2.23e-22) | top10%=31.8% (NN 11.2%)
+
+Part A — Functional enrichment & movement R^2 correlation (raw vs face_wheel hubs):
+  raw         (n=23 sess): r(hub, beh_R2)=0.332 | stim=1.39x, choice=1.25x, fb=2.10x, prior=1.11x
+  face_wheel  (n=23 sess): r(hub, beh_R2)=0.177 | stim=1.11x, choice=1.09x, fb=1.28x, prior=1.06x
+
+Part B — Continuous 5Hz frame-level lag-expanded Wheel+FaceME residualization (60 pairs, 2 mice, med beh R2=0.006):
+  cont_raw : raw_r=0.499 | part_r=0.453 (mouse-mean 0.453) vs NN=0.058 (p=1.63e-11) | top10%=54.1% (NN 11.6%)
+  cont_res : raw_r=0.452 | part_r=0.413 (mouse-mean 0.413) vs NN=0.069 (p=1.63e-11) | top10%=47.9% (NN 11.8%)
