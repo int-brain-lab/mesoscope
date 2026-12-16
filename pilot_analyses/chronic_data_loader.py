@@ -20,6 +20,19 @@ BASE_FOLDER = Path("/mnt/s0/Data/Subjects")
 _logger = logging.getLogger(__name__)
 
 
+def get_fov_filepath(fov_folder: Path, filename: str) -> Path:
+    """path of a dataset of one FOV on the local server. The ROI datasets
+    (uuids, mlapdv, traces, ...) were moved from alf/FOV_xx/ into
+    alf/FOV_xx/suite2p/, but not in every session yet, so suite2p/ is tried
+    first and the FOV folder second"""
+    for folder in (fov_folder / "suite2p", fov_folder):
+        if (folder / filename).exists():
+            return folder / filename
+    raise FileNotFoundError(
+        f"{filename} found in neither {fov_folder / 'suite2p'} nor {fov_folder}"
+    )
+
+
 def parse_canonicals_sessions_file(
     path: Path,
     one: Optional[ONE] = None,
@@ -133,6 +146,7 @@ def load_imaging_FOV(
     subject = one.eid2ref(eid)["subject"]
     chronic_folder = BASE_FOLDER / subject / "Chronic"
     fov_collection = f"alf/{fov}"
+    fov_folder = session_path / fov_collection
 
     # establish mapping between scanimage and roicat FOVs
     FOV_map = get_chronic_fov_mapping(subject, load=True, one=one)
@@ -173,7 +187,7 @@ def load_imaging_FOV(
 
     # combine with our uuids
     if location == "server":
-        filepath = session_path / fov_collection / "mpciROIs.uuids.csv"
+        filepath = get_fov_filepath(fov_folder, "mpciROIs.uuids.csv")
     else:
         filepath = one.load_dataset(
             eid, "mpciROIs.uuids.csv", collection=fov_collection, download_only=True
@@ -184,7 +198,7 @@ def load_imaging_FOV(
     # loading other suite2p info: cell classifier
     if 0:
         if location == "server":
-            filepath = session_path / fov_collection / "mpciROIs.cellClassifier.npy"
+            filepath = get_fov_filepath(fov_folder, "mpciROIs.cellClassifier.npy")
         else:
             filepath = one.load_dataset(
                 eid,
@@ -203,8 +217,9 @@ def load_imaging_FOV(
         ]
         for key, filename in zip(keys, filenames):
             if location == "server":
-                filepath = session_path / fov_collection / filename
-                if not filepath.exists():
+                try:
+                    filepath = get_fov_filepath(fov_folder, filename)
+                except FileNotFoundError:
                     continue
             else:
                 datasets = one.list_datasets(eid)
@@ -214,7 +229,7 @@ def load_imaging_FOV(
 
     # mlapdv
     if location == "server":
-        filepath = session_path / fov_collection / mlapdv_file
+        filepath = get_fov_filepath(fov_folder, mlapdv_file)
         roi_info[["ml", "ap", "dv"]] = np.load(filepath)
     else:
         raise NotImplementedError
@@ -266,13 +281,13 @@ def load_imaging_FOV(
     # fluorescence data : load all traces (suite2p) for one FOV
     if not metadata_only:
         if location == "server":
-            filepath = session_path / fov_collection / dataset
+            filepath = get_fov_filepath(fov_folder, dataset)
         else:
             filepath = one.load_dataset(
                 eid, dataset, collection=fov_collection, download_only=True
             )
         suite2p_data_fov = np.load(filepath)
-        times = np.load(session_path / fov_collection / "mpci.times.npy")
+        times = np.load(get_fov_filepath(fov_folder, "mpci.times.npy"))
         assert suite2p_data_fov.shape[1] == roi_info.shape[0]
 
         # as a pynapple object, merged with the metadata
