@@ -87,7 +87,7 @@ def main():
     dp = pd.read_csv(OUT / "hex_pairs.csv")
     bnd_tuple = top_boundaries()
 
-    # Per-interval hex stability (equal weight per mouse within each bin)
+    # Per-interval hex stability (strictly >=2 mice per hex within each bin, equal weight per mouse)
     dt_bins = [
         (1, 2, "1–2 d"),
         (3, 7, "3–7 d"),
@@ -99,11 +99,14 @@ def main():
     for lo, hi, lbl in dt_bins:
         sub = dp[(dp["dt"] >= lo) & (dp["dt"] <= hi)]
         mh_b = sub.groupby(["hex", "subject"])["stab_hex"].mean().reset_index()
-        h_b = mh_b.groupby("hex")["stab_hex"].mean().reset_index()
+        cnt_m = mh_b.groupby("hex")["subject"].nunique()
+        keep_h = cnt_m[cnt_m >= 2].index
+        h_b = mh_b[mh_b["hex"].isin(keep_h)].groupby("hex")["stab_hex"].mean().reset_index()
         bin_maps.append((lbl, h_b, int(sub["subject"].nunique())))
 
-    # Compute variance decomposition for Panel d
-    shared_h = hsum[hsum["n_mice"] >= 2]["hex"]
+    # Restrict spatial maps b, c, d to multi-mouse hexagons (>=2 mice)
+    h2 = hsum[hsum["n_mice"] >= 2].copy()
+    shared_h = h2["hex"]
     mhs = mh[mh["hex"].isin(shared_h)].copy()
 
     def adj_r2(y, grp):
@@ -130,21 +133,20 @@ def main():
         ax_c = fig.add_subplot(gs_top[0, 2])
         ax_d = fig.add_subplot(gs_top[0, 3])
 
-        # Panel a: Coverage (# mice per hex)
+        # Panel a: Coverage (# mice per hex, showing all >=30-neuron hexes and noting >=2-mouse subset)
         pc_a = draw_hexes(ax_a, hsum["hex"], hsum["n_mice"], Normalize(0.5, 6.5), "YlGnBu", bnd_tuple)
-        ax_a.set_title(f"Coverage\n({len(hsum)} hexes, 0.4 mm)", fontsize=6.1, fontweight="bold", pad=3)
+        ax_a.set_title(f"Coverage (≥30 cells)\n({len(h2)}/{len(hsum)} hexes ≥2m)", fontsize=6.1, fontweight="bold", pad=3)
         ax_a.set_ylabel("AP (mm)")
         ax_a.set_xlabel("ML (mm)")
 
-        # Panel b: Within-day reliability r_w
-        pc_b = draw_hexes(ax_b, hsum["hex"], hsum["rw"], Normalize(0.18, 0.52), "viridis", bnd_tuple)
-        ax_b.set_title("Within-day reliability\n(median $r_w$)", fontsize=6.1, fontweight="bold", pad=3)
+        # Panel b: Within-day reliability r_w (>=2 mice)
+        pc_b = draw_hexes(ax_b, h2["hex"], h2["rw"], Normalize(0.18, 0.52), "viridis", bnd_tuple)
+        ax_b.set_title("Within-day reliability\n(median $r_w$, ≥2 mice)", fontsize=6.1, fontweight="bold", pad=3)
         ax_b.set_xlabel("ML (mm)")
         ax_b.set_yticklabels([])
 
-        # Panel c: Mouse-centered spatial residual (removes global mouse offset)
-        pc_c = draw_hexes(ax_c, hsum["hex"], hsum["stab_centered"], TwoSlopeNorm(0.0, vmin=-0.16, vmax=0.16), "RdBu_r", bnd_tuple)
-        h2 = hsum[hsum["n_mice"] >= 2]
+        # Panel c: Mouse-centered spatial residual (>=2 mice)
+        pc_c = draw_hexes(ax_c, h2["hex"], h2["stab_centered"], TwoSlopeNorm(0.0, vmin=-0.16, vmax=0.16), "RdBu_r", bnd_tuple)
         rap = spearmanr(h2["ap"], h2["stab_centered"]).statistic
         rml = spearmanr(h2["ml"], h2["stab_centered"]).statistic
         ax_c.set_title(f"Within-mouse residual\n(AP $r$={rap:+.2f}, ML $r$={rml:+.2f})", fontsize=6.1, fontweight="bold", pad=3)
@@ -204,7 +206,7 @@ def main():
             ax = fig.add_subplot(gs_bot[0, idx])
             bot_axes.append(ax)
             pc_last = draw_hexes(ax, h_b["hex"], h_b["stab_hex"], stab_norm, "magma", bnd_tuple)
-            ax.set_title(f"{lbl}\n(med {h_b['stab_hex'].median():.2f}, {nm}m)", fontsize=6.0, fontweight="bold", pad=3)
+            ax.set_title(f"{lbl} ({len(h_b)} hex)\nmed {h_b['stab_hex'].median():.2f} (SD {h_b['stab_hex'].std():.2f})", fontsize=5.8, fontweight="bold", pad=3)
             ax.set_xlabel("ML (mm)")
             if idx == 0:
                 ax.set_ylabel("AP (mm)")

@@ -41,7 +41,7 @@ sys.path.insert(0, str(HERE.parent / "dorsal_maps"))
 from common import HEX_SIZE, bin_neurons, hex_center, hex_unkey  # noqa: E402
 from stability import OUT, _date, _rowcorr, session_summary  # noqa: E402
 
-MIN_HEX_NEURONS = 15   # tracked neurons in bin per session pair (matches dorsal_maps spirit)
+MIN_HEX_NEURONS = 30   # tracked neurons in bin per session pair (matches regions.py floor)
 MIN_PAIRS_HEX = 3      # min session pairs for a mouse to contribute a hex bin
 
 
@@ -203,6 +203,20 @@ def run(hex_size=HEX_SIZE, min_neurons=MIN_HEX_NEURONS, seed=0):
     ar2_mouse_rw = adj_r2(mhs["rw"], mhs["subject"])
     ar2_hex_rw = adj_r2(mhs["rw"], mhs["hex"])
 
+    # Cross-mouse pairwise Spearman r on shared hexes (>=8 shared hexes)
+    subjs_u = sorted(mh["subject"].unique())
+    pw_rw, pw_st = [], []
+    for i in range(len(subjs_u)):
+        for j in range(i + 1, len(subjs_u)):
+            a_rw = mh[mh["subject"] == subjs_u[i]].set_index("hex")["rw"]
+            b_rw = mh[mh["subject"] == subjs_u[j]].set_index("hex")["rw"]
+            c_h = a_rw.index.intersection(b_rw.index)
+            if len(c_h) >= 8:
+                pw_rw.append(float(spearmanr(a_rw.loc[c_h], b_rw.loc[c_h]).statistic))
+                a_st = mh[mh["subject"] == subjs_u[i]].set_index("hex")["stab_all"]
+                b_st = mh[mh["subject"] == subjs_u[j]].set_index("hex")["stab_all"]
+                pw_st.append(float(spearmanr(a_st.loc[c_h], b_st.loc[c_h]).statistic))
+
     # Pooled hex-level AP/ML correlations on mouse-centered stability (bins with >= 2 mice & all bins)
     r_ap_all, p_ap_all = spearmanr(hsum["ap"], hsum["stab_centered"])
     r_ml_all, p_ml_all = spearmanr(hsum["ml"], hsum["stab_centered"])
@@ -213,13 +227,16 @@ def run(hex_size=HEX_SIZE, min_neurons=MIN_HEX_NEURONS, seed=0):
     lines = [
         f"=== HEXAGONAL DORSAL CORTEX STABILITY (size={hex_size} mm, diam={2*hex_size:.1f} mm, min_n={min_neurons}) ===",
         f"Total pair-hex rows: {len(d):,} | Unique hex bins: {len(hsum)} (>=2 mice: {len(h2)}, >=3 mice: {int((hsum['n_mice']>=3).sum())})",
-        f"Short (1-2d) bins: {int(hsum['stab_short'].notna().sum())} (med={hsum['stab_short'].median():.3f}, IQR {hsum['stab_short'].quantile(.25):.3f}-{hsum['stab_short'].quantile(.75):.3f})",
-        f"Long (>14d)  bins: {int(hsum['stab_long'].notna().sum())} (med={hsum['stab_long'].median():.3f}, IQR {hsum['stab_long'].quantile(.25):.3f}-{hsum['stab_long'].quantile(.75):.3f})",
-        f"Drift slope (/10d): {int(hsum['slope_10d'].notna().sum())} bins (med={hsum['slope_10d'].median():+.3f}, IQR {hsum['slope_10d'].quantile(.25):+.3f} to {hsum['slope_10d'].quantile(.75):+.3f})",
+        f"Short (1-2d, >=2m) bins: {int(h2['stab_short'].notna().sum())} (med={h2['stab_short'].median():.3f}, IQR {h2['stab_short'].quantile(.25):.3f}-{h2['stab_short'].quantile(.75):.3f})",
+        f"Long (>14d, >=2m)  bins: {int(h2['stab_long'].notna().sum())} (med={h2['stab_long'].median():.3f}, IQR {h2['stab_long'].quantile(.25):.3f}-{h2['stab_long'].quantile(.75):.3f})",
+        f"Drift slope (/10d, >=2m): {int(h2['slope_10d'].notna().sum())} bins (med={h2['slope_10d'].median():+.3f}, IQR {h2['slope_10d'].quantile(.25):+.3f} to {h2['slope_10d'].quantile(.75):+.3f})",
         "",
         "Variance decomposition on shared hexes (>=2 mice, n_mouse_hex=" + str(len(mhs)) + "):",
         f"  Stability index:  adj R^2(mouse) = {ar2_mouse_stab:.3f}  |  adj R^2(hex) = {ar2_hex_stab:.3f}",
         f"  Within-day r_w :  adj R^2(mouse) = {ar2_mouse_rw:.3f}  |  adj R^2(hex) = {ar2_hex_rw:.3f}",
+        f"Cross-mouse pairwise Spearman r (>=8 shared hexes, n={len(pw_rw)} mouse pairs):",
+        f"  Within-day r_w :  mean r = {np.mean(pw_rw):+.3f} (med {np.median(pw_rw):+.3f})",
+        f"  Stability index:  mean r = {np.mean(pw_st):+.3f} (med {np.median(pw_st):+.3f})",
         "",
         "Within-mouse spatial gradients (Spearman r across hexes per mouse):",
         gdf.round(3).to_string(index=False),
@@ -241,6 +258,4 @@ def run(hex_size=HEX_SIZE, min_neurons=MIN_HEX_NEURONS, seed=0):
 
 
 if __name__ == "__main__":
-    run(hex_size=0.2, min_neurons=15, seed=0)
-    print("\n" + "=" * 80 + "\n")
-    run(hex_size=0.35, min_neurons=20, seed=0)
+    run(hex_size=0.2, min_neurons=30, seed=0)
