@@ -84,9 +84,25 @@ def draw_hexes(ax, keys, values, norm, cmap, bnd_tuple, size=HEX_SIZE, edge="0.8
 def main():
     hsum = pd.read_csv(OUT / "hex_summary.csv")
     mh = pd.read_csv(OUT / "hex_mouse_summary.csv")
+    dp = pd.read_csv(OUT / "hex_pairs.csv")
     bnd_tuple = top_boundaries()
 
-    # Compute variance decomposition & per-mouse gradients for Panel f
+    # Per-interval hex stability (equal weight per mouse within each bin)
+    dt_bins = [
+        (1, 2, "1–2 d"),
+        (3, 7, "3–7 d"),
+        (8, 14, "8–14 d"),
+        (15, 30, "15–30 d"),
+        (31, 999, ">30 d"),
+    ]
+    bin_maps = []
+    for lo, hi, lbl in dt_bins:
+        sub = dp[(dp["dt"] >= lo) & (dp["dt"] <= hi)]
+        mh_b = sub.groupby(["hex", "subject"])["stab_hex"].mean().reset_index()
+        h_b = mh_b.groupby("hex")["stab_hex"].mean().reset_index()
+        bin_maps.append((lbl, h_b, int(sub["subject"].nunique())))
+
+    # Compute variance decomposition for Panel d
     shared_h = hsum[hsum["n_mice"] >= 2]["hex"]
     mhs = mh[mh["hex"].isin(shared_h)].copy()
 
@@ -102,87 +118,106 @@ def main():
     ar2_m_st = adj_r2(mhs["stab_all"], mhs["subject"])
     ar2_h_st = adj_r2(mhs["stab_all"], mhs["hex"])
 
-    m_grads = []
-    for subj, g in mh.groupby("subject"):
-        if len(g) >= 8:
-            m_grads.append({
-                "subject": subj,
-                "ap_rw": float(spearmanr(g["ap"], g["rw"]).statistic),
-                "ml_rw": float(spearmanr(g["ml"], g["rw"]).statistic),
-                "ap_st": float(spearmanr(g["ap"], g["stab_all"]).statistic),
-                "ml_st": float(spearmanr(g["ml"], g["stab_all"]).statistic),
-            })
-    gdf = pd.DataFrame(m_grads)
-
     with plt.rc_context(NATURE_RC):
-        fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.45), constrained_layout=True)
-        fig.set_constrained_layout_pads(w_pad=0.06, h_pad=0.08, wspace=0.08, hspace=0.08)
+        fig = plt.figure(figsize=(7.2, 4.25))
+        gs_outer = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.0], hspace=0.44,
+                                    left=0.06, right=0.905, top=0.90, bottom=0.09)
+
+        # ---- Top row: a (Coverage), b (Within-day r_w), c (Within-mouse residual), d (Variance) ----
+        gs_top = gs_outer[0].subgridspec(1, 4, width_ratios=[1.0, 1.0, 1.0, 1.1], wspace=0.46)
+        ax_a = fig.add_subplot(gs_top[0, 0])
+        ax_b = fig.add_subplot(gs_top[0, 1])
+        ax_c = fig.add_subplot(gs_top[0, 2])
+        ax_d = fig.add_subplot(gs_top[0, 3])
 
         # Panel a: Coverage (# mice per hex)
-        ax = axes[0, 0]
-        pc = draw_hexes(ax, hsum["hex"], hsum["n_mice"], Normalize(0.5, 6.5), "YlGnBu", bnd_tuple)
-        ax.set_title(f"Coverage\n({len(hsum)} hexes, 0.4 mm)", fontsize=6.5, fontweight="bold", pad=3)
-        ax.set_ylabel("AP (mm)")
-        ax.set_xticklabels([])
-        cb = fig.colorbar(pc, ax=ax, fraction=0.052, pad=0.025, shrink=0.82, ticks=[1, 2, 3, 4, 5, 6])
-        cb.set_label("# mice", fontsize=5.6)
+        pc_a = draw_hexes(ax_a, hsum["hex"], hsum["n_mice"], Normalize(0.5, 6.5), "YlGnBu", bnd_tuple)
+        ax_a.set_title(f"Coverage\n({len(hsum)} hexes, 0.4 mm)", fontsize=6.1, fontweight="bold", pad=3)
+        ax_a.set_ylabel("AP (mm)")
+        ax_a.set_xlabel("ML (mm)")
 
         # Panel b: Within-day reliability r_w
-        ax = axes[0, 1]
-        pc = draw_hexes(ax, hsum["hex"], hsum["rw"], Normalize(0.18, 0.52), "viridis", bnd_tuple)
-        ax.set_title("Within-day reliability\n(median $r_w$)", fontsize=6.5, fontweight="bold", pad=3)
-        ax.set_xticklabels([]); ax.set_yticklabels([])
-        cb = fig.colorbar(pc, ax=ax, fraction=0.052, pad=0.025, shrink=0.82, ticks=[0.2, 0.35, 0.5])
-        cb.set_label("$r_w$", fontsize=5.6)
+        pc_b = draw_hexes(ax_b, hsum["hex"], hsum["rw"], Normalize(0.18, 0.52), "viridis", bnd_tuple)
+        ax_b.set_title("Within-day reliability\n(median $r_w$)", fontsize=6.1, fontweight="bold", pad=3)
+        ax_b.set_xlabel("ML (mm)")
+        ax_b.set_yticklabels([])
 
-        # Panel c: Short-interval stability (1-2 d)
-        stab_norm = Normalize(0.20, 0.72)
-        ax = axes[0, 2]
-        pc = draw_hexes(ax, hsum["hex"], hsum["stab_short"], stab_norm, "magma", bnd_tuple)
-        ax.set_title(f"Stability: 1–2 days\n(med = {hsum['stab_short'].median():.2f})", fontsize=6.5, fontweight="bold", pad=3)
-        ax.set_xticklabels([]); ax.set_yticklabels([])
-        cb = fig.colorbar(pc, ax=ax, fraction=0.052, pad=0.025, shrink=0.82, ticks=[0.2, 0.45, 0.7])
-        cb.set_label("stability index", fontsize=5.6)
-
-        # Panel d: Long-interval stability (>14 d, SAME color scale as c!)
-        ax = axes[1, 0]
-        pc = draw_hexes(ax, hsum["hex"], hsum["stab_long"], stab_norm, "magma", bnd_tuple)
-        ax.set_title(f"Stability: >14 days\n(med = {hsum['stab_long'].median():.2f})", fontsize=6.5, fontweight="bold", pad=3)
-        ax.set_xlabel("ML (mm)"); ax.set_ylabel("AP (mm)")
-        cb = fig.colorbar(pc, ax=ax, fraction=0.052, pad=0.025, shrink=0.82, ticks=[0.2, 0.45, 0.7])
-        cb.set_label("stability index", fontsize=5.6)
-
-        # Panel e: Mouse-centered spatial residual (removes global mouse offset!)
-        ax = axes[1, 1]
-        pc = draw_hexes(ax, hsum["hex"], hsum["stab_centered"], TwoSlopeNorm(0.0, vmin=-0.16, vmax=0.16), "RdBu_r", bnd_tuple)
+        # Panel c: Mouse-centered spatial residual (removes global mouse offset)
+        pc_c = draw_hexes(ax_c, hsum["hex"], hsum["stab_centered"], TwoSlopeNorm(0.0, vmin=-0.16, vmax=0.16), "RdBu_r", bnd_tuple)
         h2 = hsum[hsum["n_mice"] >= 2]
         rap = spearmanr(h2["ap"], h2["stab_centered"]).statistic
         rml = spearmanr(h2["ml"], h2["stab_centered"]).statistic
-        ax.set_title(f"Within-mouse residual\n(AP r={rap:+.2f}, ML r={rml:+.2f})", fontsize=6.5, fontweight="bold", pad=3)
-        ax.set_xlabel("ML (mm)"); ax.set_yticklabels([])
-        cb = fig.colorbar(pc, ax=ax, fraction=0.052, pad=0.025, shrink=0.82, ticks=[-0.15, 0.0, 0.15])
-        cb.set_label("Δ stab vs mouse", fontsize=5.6)
+        ax_c.set_title(f"Within-mouse residual\n(AP $r$={rap:+.2f}, ML $r$={rml:+.2f})", fontsize=6.1, fontweight="bold", pad=3)
+        ax_c.set_xlabel("ML (mm)")
+        ax_c.set_yticklabels([])
 
-        # Panel f: Spatial structure vs mouse variance (adj R^2)
-        ax = axes[1, 2]
+        # Force draw/layout so we can align Panel d height and top-row colorbars cleanly to exact hex box
+        fig.canvas.draw()
+        pos_a = ax_a.get_position()
+        pos_b = ax_b.get_position()
+        pos_c = ax_c.get_position()
+        # Shift b and c slightly left so d has plenty of room on the right
+        ax_b.set_position([pos_a.x1 + 0.065, pos_a.y0, pos_b.width, pos_a.height])
+        pos_b = ax_b.get_position()
+        ax_c.set_position([pos_b.x1 + 0.070, pos_a.y0, pos_c.width, pos_a.height])
+        pos_c = ax_c.get_position()
+        d_x0 = pos_c.x1 + 0.130
+        ax_d.set_position([d_x0, pos_a.y0, 0.975 - d_x0, pos_a.height])
+
+        # Place crisp slim colorbars right next to a, b, c
+        for pos_i, pc_i, ticks_i, lbl_i in [
+            (pos_a, pc_a, [1, 3, 6], "# mice"),
+            (pos_b, pc_b, [0.2, 0.35, 0.5], "$r_w$"),
+            (pos_c, pc_c, [-0.15, 0.0, 0.15], "Δ stab"),
+        ]:
+            cax_i = fig.add_axes([pos_i.x1 + 0.006, pos_i.y0 + 0.008, 0.009, pos_i.height - 0.016])
+            cb_i = fig.colorbar(pc_i, cax=cax_i, ticks=ticks_i)
+            cb_i.set_label(lbl_i, fontsize=5.1, labelpad=2)
+            cb_i.ax.tick_params(labelsize=5.2, pad=1.5)
+
+        # Panel d: Spatial vs mouse variance (adj R^2)
         x = np.array([0, 1])
-        w = 0.34
-        ax.bar(x - w / 2, [max(0.0, ar2_h_rw) * 100, max(0.0, ar2_h_st) * 100], w, color="#1B7A78", label="Hex location (spatial)")
-        ax.bar(x + w / 2, [max(0.0, ar2_m_rw) * 100, max(0.0, ar2_m_st) * 100], w, color="#16324F", label="Mouse identity")
-        ax.text(0 - w / 2, max(0.0, ar2_h_rw) * 100 + 1.0, f"{ar2_h_rw*100:.1f}%", ha="center", va="bottom", fontsize=5.6, fontweight="bold", color="#1B7A78")
-        ax.text(0 + w / 2, max(0.0, ar2_m_rw) * 100 + 1.0, f"{ar2_m_rw*100:.1f}%", ha="center", va="bottom", fontsize=5.6, fontweight="bold", color="#16324F")
-        ax.text(1 - w / 2, 1.0, f"{ar2_h_st*100:.1f}%\n(≈0)", ha="center", va="bottom", fontsize=5.3, fontweight="bold", color="#1B7A78")
-        ax.text(1 + w / 2, max(0.0, ar2_m_st) * 100 + 1.0, f"{ar2_m_st*100:.1f}%", ha="center", va="bottom", fontsize=5.6, fontweight="bold", color="#16324F")
-        ax.set_xticks(x)
-        ax.set_xticklabels(["Within-day\nreliability $r_w$", "Cross-day\nstability index"])
-        ax.set_ylabel("Variance explained (adj. $R^2$, %)")
-        ax.set_ylim(0, 38)
-        ax.set_title("Spatial vs. mouse\nvariance (≥2 mice)", fontsize=6.5, fontweight="bold", pad=3)
-        ax.legend(frameon=False, fontsize=5.4, loc="upper right")
-        ax.yaxis.set_major_locator(MaxNLocator(4))
+        w = 0.35
+        ax_d.bar(x - w / 2, [max(0.0, ar2_h_rw) * 100, max(0.0, ar2_h_st) * 100], w, color="#1B7A78", label="Hex location")
+        ax_d.bar(x + w / 2, [max(0.0, ar2_m_rw) * 100, max(0.0, ar2_m_st) * 100], w, color="#16324F", label="Mouse identity")
+        ax_d.text(0 - w / 2, max(0.0, ar2_h_rw) * 100 + 1.0, f"{ar2_h_rw*100:.1f}%", ha="center", va="bottom", fontsize=5.1, fontweight="bold", color="#1B7A78")
+        ax_d.text(0 + w / 2, max(0.0, ar2_m_rw) * 100 + 1.0, f"{ar2_m_rw*100:.1f}%", ha="center", va="bottom", fontsize=5.1, fontweight="bold", color="#16324F")
+        ax_d.text(1 - w / 2, 1.0, f"{ar2_h_st*100:.1f}%\n(≈0)", ha="center", va="bottom", fontsize=4.9, fontweight="bold", color="#1B7A78")
+        ax_d.text(1 + w / 2, max(0.0, ar2_m_st) * 100 + 1.0, f"{ar2_m_st*100:.1f}%", ha="center", va="bottom", fontsize=5.1, fontweight="bold", color="#16324F")
+        ax_d.set_xticks(x)
+        ax_d.set_xticklabels(["Within-day\n$r_w$", "Cross-day\nstability"], fontsize=5.5)
+        ax_d.set_ylabel("Adj. $R^2$ (%)", fontsize=5.8, labelpad=2)
+        ax_d.set_ylim(0, 39)
+        ax_d.set_title("Spatial vs. mouse\nvariance (≥2 mice)", fontsize=6.1, fontweight="bold", pad=3)
+        ax_d.legend(frameon=False, fontsize=4.9, loc="upper right")
+        ax_d.yaxis.set_major_locator(MaxNLocator(4))
 
-        for ax_i, let in zip(axes.flat, "abcdef"):
-            ax_i.text(-0.12, 1.13, let, transform=ax_i.transAxes, fontsize=8.5, fontweight="bold", va="bottom", ha="left")
+        for ax_i, let in zip([ax_a, ax_b, ax_c, ax_d], "abcd"):
+            ax_i.text(-0.18, 1.15, let, transform=ax_i.transAxes, fontsize=8.5, fontweight="bold", va="bottom", ha="left")
+
+        # ---- Bottom row: e (5-interval Stability strip with shared colorbar) ----
+        gs_bot = gs_outer[1].subgridspec(1, 5, wspace=0.08)
+        stab_norm = Normalize(0.20, 0.72)
+        bot_axes = []
+        pc_last = None
+        for idx, (lbl, h_b, nm) in enumerate(bin_maps):
+            ax = fig.add_subplot(gs_bot[0, idx])
+            bot_axes.append(ax)
+            pc_last = draw_hexes(ax, h_b["hex"], h_b["stab_hex"], stab_norm, "magma", bnd_tuple)
+            ax.set_title(f"{lbl}\n(med {h_b['stab_hex'].median():.2f}, {nm}m)", fontsize=6.0, fontweight="bold", pad=3)
+            ax.set_xlabel("ML (mm)")
+            if idx == 0:
+                ax.set_ylabel("AP (mm)")
+            else:
+                ax.set_yticklabels([])
+
+        bot_axes[0].text(-0.22, 1.16, "e", transform=bot_axes[0].transAxes, fontsize=8.5, fontweight="bold", va="bottom", ha="left")
+        fig.canvas.draw()
+        pos_last = bot_axes[-1].get_position()
+        cax = fig.add_axes([pos_last.x1 + 0.012, pos_last.y0 + 0.010, 0.013, pos_last.height - 0.020])
+        cb_e = fig.colorbar(pc_last, cax=cax, ticks=[0.2, 0.45, 0.7])
+        cb_e.set_label("stability index", fontsize=5.6, labelpad=3)
+        cb_e.ax.tick_params(labelsize=5.4, pad=2)
 
         fig.savefig(OUT / "hex_stability.pdf")
         fig.savefig(OUT / "hex_stability.png", dpi=180)
